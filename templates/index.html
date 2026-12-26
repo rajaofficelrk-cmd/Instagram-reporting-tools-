@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Raja Legend – Moderation</title>
+  <title>Report Queue</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
@@ -15,19 +15,12 @@
       justify-content: center;
     }
     .box {
-      max-width: 560px;
+      max-width: 520px;
       width: 100%;
       background: #111;
       border: 2px solid #00ffc8;
       border-radius: 12px;
       padding: 18px;
-    }
-    .title {
-      text-align: center;
-      font-weight: bold;
-      padding-bottom: 12px;
-      margin-bottom: 14px;
-      border-bottom: 1px solid #00ffc844;
     }
     .field { margin-bottom: 12px; }
     label.lbl {
@@ -47,9 +40,8 @@
       font-family: 'Courier New', monospace;
     }
     textarea { min-height: 70px; resize: vertical; }
-    .reasons-list {
+    .reasons {
       display: grid;
-      grid-template-columns: 1fr;
       gap: 6px;
       background: #0d0d0d;
       border: 1px solid #00ffc844;
@@ -58,14 +50,14 @@
       max-height: 220px;
       overflow-y: auto;
     }
-    .reason-item {
+    .reasons label {
       display: flex;
-      align-items: flex-start;
       gap: 8px;
+      align-items: center;
       font-size: 0.82rem;
       cursor: pointer;
     }
-    .reason-item input { width: auto; margin-top: 2px; }
+    .reasons input { width: auto; }
     .btns { display: flex; gap: 10px; margin: 12px 0; }
     button {
       flex: 1;
@@ -80,62 +72,52 @@
     }
     button.stop { border-color: #ff4466; color: #ff4466; background: transparent; }
     button:disabled { opacity: 0.4; }
-    .status {
-      font-size: 0.85rem;
-      background: #0b0b0b;
+    .status, .logs {
+      background: #090909;
       border: 1px solid #00ffc833;
       border-radius: 8px;
       padding: 10px;
-      margin-bottom: 12px;
-    }
-    .logs {
-      background: #080808;
-      border: 1px solid #00ffc833;
-      border-radius: 8px;
-      padding: 10px;
-      max-height: 150px;
-      overflow-y: auto;
       font-size: 0.8rem;
+      margin-bottom: 10px;
     }
+    .logs { max-height: 150px; overflow-y: auto; }
   </style>
 </head>
 <body>
   <div class="box">
-    <div class="title">Raja Legend – Moderation</div>
-
-    <div class="status" id="statusBar">Status: STOPPED | Cycles: 0 | Queued: 0</div>
+    <div class="status" id="status">STOPPED | 0s | Queued: 0</div>
 
     <div class="field">
-      <label class="lbl" for="cookie">Cookie (sessionid=...)</label>
+      <label class="lbl" for="cookie">Cookie</label>
       <textarea id="cookie" placeholder="sessionid=...; csrftoken=...; ds_user_id=..."></textarea>
     </div>
 
     <div class="field">
-      <label class="lbl" for="target">Instagram Link / User ID</label>
-      <input id="target" type="text" placeholder="https://www.instagram.com/p/... or /reel/... or username or ID">
+      <label class="lbl" for="link">Instagram Link</label>
+      <input id="link" type="text" placeholder="https://www.instagram.com/username/">
     </div>
 
     <div class="field">
-      <label class="lbl">Reasons (Multiple Select)</label>
-      <div class="reasons-list" id="reasonsList">
-        <label class="reason-item"><input type="checkbox" value="spam" checked> Spam – Baar-baar spam karna</label>
-        <label class="reason-item"><input type="checkbox" value="scam"> Scam or Fraud – Fraud ya dhokha</label>
-        <label class="reason-item"><input type="checkbox" value="bullying"> Bullying or Harassment – Pareshan karna</label>
-        <label class="reason-item"><input type="checkbox" value="hate_speech"> Hate Speech or Symbols – Nafrat bhari baatein</label>
-        <label class="reason-item"><input type="checkbox" value="violence"> Violence or Dangerous Organizations – Hinsa ko badhava dena</label>
-        <label class="reason-item"><input type="checkbox" value="false_info"> False Information – Galat jaankari</label>
-        <label class="reason-item"><input type="checkbox" value="impersonation"> Pretending to Be Someone – Fake identity / impersonation</label>
-        <label class="reason-item"><input type="checkbox" value="ip_violation"> Intellectual Property – Copyright ya trademark violation</label>
-        <label class="reason-item"><input type="checkbox" value="nudity"> Nudity or Sexual Activity – Niyamon ke khilaf sexual content</label>
-        <label class="reason-item"><input type="checkbox" value="self_harm"> Suicide or Self-Injury – Self-harm related content</label>
-        <label class="reason-item"><input type="checkbox" value="illegal_goods"> Sale of Illegal or Regulated Goods – Illegal products ki selling</label>
-        <label class="reason-item"><input type="checkbox" value="something_else"> Something Else – Koi doosri genuine violation</label>
+      <label class="lbl">Reasons</label>
+      <div class="reasons" id="reasons">
+        <label><input type="checkbox" value="spam" checked> Spam</label>
+        <label><input type="checkbox" value="scam"> Scam or Fraud</label>
+        <label><input type="checkbox" value="bullying"> Harassment</label>
+        <label><input type="checkbox" value="hate_speech"> Hate Speech</label>
+        <label><input type="checkbox" value="violence"> Violence</label>
+        <label><input type="checkbox" value="false_info"> False Information</label>
+        <label><input type="checkbox" value="impersonation"> Impersonation</label>
+        <label><input type="checkbox" value="ip_violation"> Intellectual Property</label>
+        <label><input type="checkbox" value="nudity"> Nudity / Sexual</label>
+        <label><input type="checkbox" value="self_harm"> Self-Harm</label>
+        <label><input type="checkbox" value="illegal_goods"> Illegal Goods</label>
+        <label><input type="checkbox" value="something_else"> Something Else</label>
       </div>
     </div>
 
     <div class="field">
-      <label class="lbl" for="interval">Interval (sec)</label>
-      <input id="interval" type="number" value="10" min="2">
+      <label class="lbl" for="seconds">Seconds</label>
+      <input id="seconds" type="number" value="5" min="1">
     </div>
 
     <div class="btns">
@@ -148,69 +130,41 @@
 
   <script>
     const cookieEl = document.getElementById('cookie');
-    const targetEl = document.getElementById('target');
-    const reasonsListEl = document.getElementById('reasonsList');
-    const intervalEl = document.getElementById('interval');
+    const linkEl = document.getElementById('link');
+    const reasonsEl = document.getElementById('reasons');
+    const secondsEl = document.getElementById('seconds');
     const startBtn = document.getElementById('startBtn');
     const stopBtn = document.getElementById('stopBtn');
-    const statusBar = document.getElementById('statusBar');
+    const statusEl = document.getElementById('status');
     const logsEl = document.getElementById('logs');
 
-    function getSelectedReasons() {
-      return Array.from(reasonsListEl.querySelectorAll('input[type="checkbox"]:checked'))
-        .map(cb => cb.value);
+    function selectedReasons() {
+      return Array.from(reasonsEl.querySelectorAll('input:checked')).map(i => i.value);
     }
-
-    function setSelectedReasons(list) {
-      if (!Array.isArray(list) || !list.length) return;
-      const set = new Set(list);
-      reasonsListEl.querySelectorAll('input[type="checkbox"]').forEach(cb => {
-        cb.checked = set.has(cb.value);
-      });
-    }
-
-    let targetDirty = false;
-    let reasonsDirty = false;
-
-    targetEl.addEventListener('input', () => { targetDirty = true; });
-    reasonsListEl.addEventListener('change', () => { reasonsDirty = true; });
 
     async function refresh() {
       try {
         const res = await fetch('/state');
         if (!res.ok) return;
         const d = await res.json();
-        statusBar.textContent =
-          `Status: ${d.running ? 'RUNNING' : 'STOPPED'} | Next: ${d.running ? d.countdown : '--'}s | Cycles: ${d.cycles || 0} | Queued: ${d.report_queue_count || 0}`;
+        statusEl.textContent =
+          `${d.running ? 'RUNNING' : 'STOPPED'} | ${d.running ? d.countdown : '--'}s | Cycles: ${d.cycles || 0} | Queued: ${d.report_queue_count || 0}`;
         startBtn.disabled = Boolean(d.running);
         stopBtn.disabled = !d.running;
-
-        const t = d.target || {};
-        if (!targetDirty && t.raw) targetEl.value = t.raw;
-        if (!reasonsDirty && Array.isArray(t.reasons) && t.reasons.length) setSelectedReasons(t.reasons);
-
-        logsEl.innerHTML = '';
-        const logs = d.logs || [];
-        if (!logs.length) {
-          logsEl.textContent = 'Ready.';
-          return;
-        }
-        logs.forEach(l => {
-          const div = document.createElement('div');
-          div.textContent = `[${l.time}] ${l.msg}`;
-          logsEl.appendChild(div);
-        });
+        logsEl.innerHTML = (d.logs || []).map(l => `<div>[${l.time}] ${l.msg}</div>`).join('') || 'Ready.';
       } catch (_) {}
     }
 
     startBtn.onclick = async () => {
-      const reasons = getSelectedReasons();
+      const reasons = selectedReasons();
       if (!reasons.length) return alert('Kam se kam 1 reason select karein.');
+      const target = linkEl.value.trim();
+      if (!target) return alert('Instagram link dalein.');
 
       const payload = {
-        target: targetEl.value.trim(),
+        target,
         reasons,
-        interval: parseInt(intervalEl.value, 10) || 10
+        interval: Math.max(1, parseInt(secondsEl.value, 10) || 5)
       };
       if (cookieEl.value.trim()) payload.raw_cookie = cookieEl.value.trim();
 
@@ -222,8 +176,6 @@
       const out = await res.json();
       if (!res.ok) return alert(out.error || 'Start failed');
       cookieEl.value = '';
-      targetDirty = false;
-      reasonsDirty = false;
       refresh();
     };
 
