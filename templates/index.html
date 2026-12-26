@@ -13,10 +13,11 @@
     .lbl { font-size: 12px; color: #9fb0c3; text-transform: uppercase; }
     .val { font-size: 24px; font-weight: bold; margin-top: 6px; color: #2ee6b5; }
     .row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
-    input, select, button {
+    input, select, textarea, button {
       padding: 10px 12px; border-radius: 8px; border: 1px solid #2e3d4f;
       background: #18222d; color: #e6edf3; font-size: 14px;
     }
+    textarea { width: 100%; min-height: 64px; resize: vertical; box-sizing: border-box; }
     input[type="text"] { flex: 1; min-width: 240px; }
     button { cursor: pointer; font-weight: bold; }
     button.danger { border-color: #8f3b4a; color: #ff9aa8; }
@@ -25,6 +26,7 @@
     .badges { display: flex; flex-wrap: wrap; gap: 8px; }
     .badge { background: #1c2734; border: 1px solid #2f4156; padding: 5px 10px; border-radius: 999px; font-size: 12px; }
     .logs { max-height: 160px; overflow-y: auto; font-family: monospace; font-size: 12px; }
+    .auth-pill { font-size: 13px; padding: 8px 12px; border-radius: 8px; background: #18222d; border: 1px solid #2e3d4f; }
   </style>
 </head>
 <body>
@@ -35,13 +37,20 @@
       <div class="card"><div class="lbl">Status</div><div class="val" id="statusVal">STOPPED</div></div>
       <div class="card"><div class="lbl">Total Queued</div><div class="val" id="queuedCountVal">0</div></div>
       <div class="card"><div class="lbl">Cycles</div><div class="val" id="cyclesVal">0</div></div>
-      <div class="card"><div class="lbl">Countdown / Elapsed</div><div class="val" id="timerVal">0.0s / 00:00:00</div></div>
+      <div class="card"><div class="lbl">Countdown / Elapsed</div><div class="val" id="timerVal">0s / 00:00:00</div></div>
     </div>
 
     <div class="panel">
+      <div class="row" style="align-items:center;">
+        <div class="auth-pill" id="cookieStatus">Session: Not logged in</div>
+        <button id="clearCookieBtn" type="button" class="danger">Clear Cookie</button>
+      </div>
       <div class="row">
-        <a href="/login"><button type="button">OAuth Login</button></a>
-        <a href="/logout"><button type="button" class="danger">Logout</button></a>
+        <textarea id="cookieInput" placeholder="Paste single Instagram cookie (sessionid=...; csrftoken=...; ds_user_id=...)"></textarea>
+        <button id="cookieLoginBtn" type="button">Login with Cookie</button>
+      </div>
+
+      <div class="row">
         <input id="intervalInput" type="number" value="10" min="1" max="3600" style="width:100px;">
         <button id="startBtn" type="button">Start</button>
         <button id="stopBtn" type="button">Stop</button>
@@ -54,7 +63,7 @@
         <select id="reasonSelect">
           <option value="spam">Spam</option>
           <option value="scam">Scam or Fraud</option>
-          <option value="bullying">Bullying or Harassment</option>
+          <option value="bullying" selected>Bullying or Harassment</option>
           <option value="hate_speech">Hate Speech or Symbols</option>
           <option value="violence">Violence</option>
           <option value="false_info">False Information</option>
@@ -96,6 +105,8 @@
     const queuedCountVal = document.getElementById('queuedCountVal');
     const cyclesVal = document.getElementById('cyclesVal');
     const timerVal = document.getElementById('timerVal');
+    const cookieStatus = document.getElementById('cookieStatus');
+    const cookieInput = document.getElementById('cookieInput');
     const reasonBreakdown = document.getElementById('reasonBreakdown');
     const queueRows = document.getElementById('queueRows');
     const logsBox = document.getElementById('logsBox');
@@ -107,6 +118,11 @@
         if (!res.ok) return;
         const d = await res.json();
         const summary = d.queue_summary || { total: d.report_queue_count || 0, by_reason: {} };
+        const c = d.cookie || {};
+
+        cookieStatus.textContent = c.ready
+          ? `Session: Logged in (uid: ${c.user_id || 'cookie'})`
+          : 'Session: Not logged in';
 
         statusVal.textContent = d.running ? 'RUNNING' : 'STOPPED';
         queuedCountVal.textContent = summary.total ?? 0;
@@ -130,15 +146,43 @@
       } catch (_) {}
     }
 
+    document.getElementById('cookieLoginBtn').onclick = async () => {
+      const raw_cookie = cookieInput.value.trim();
+      if (!raw_cookie) return alert('Cookie paste karein.');
+      const res = await fetch('/cookie-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ raw_cookie })
+      });
+      const out = await res.json();
+      if (!res.ok) return alert(out.error || 'Cookie login failed');
+      cookieInput.value = '';
+      poll();
+    };
+
+    document.getElementById('clearCookieBtn').onclick = async () => {
+      await fetch('/cookie-login', { method: 'DELETE' });
+      poll();
+    };
+
     document.getElementById('startBtn').onclick = async () => {
       const interval = Math.max(1, Math.min(3600, parseInt(intervalInput.value, 10) || 10));
+      const payload = {
+        interval,
+        target_url: document.getElementById('targetUrl').value.trim(),
+        reason: document.getElementById('reasonSelect').value,
+        notes: document.getElementById('notesInput').value.trim()
+      };
+      if (cookieInput.value.trim()) payload.raw_cookie = cookieInput.value.trim();
+
       const res = await fetch('/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ interval })
+        body: JSON.stringify(payload)
       });
       const out = await res.json();
-      if (!res.ok) alert(out.error || 'Start failed');
+      if (!res.ok) return alert(out.error || 'Start failed');
+      cookieInput.value = '';
       poll();
     };
 
@@ -165,8 +209,6 @@
       });
       const out = await res.json();
       if (!res.ok) return alert(out.error || 'Failed to queue');
-      document.getElementById('targetUrl').value = '';
-      document.getElementById('notesInput').value = '';
       poll();
     };
 
