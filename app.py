@@ -2,11 +2,12 @@ import csv
 import io
 import json
 import os
+import re
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlparse
 
 import requests
 from dotenv import load_dotenv
@@ -15,7 +16,7 @@ from flask import Flask, Response, jsonify, redirect, render_template, request, 
 load_dotenv()
 
 app = Flask(__name__)
-app.secret_key = os.getenv("FLASK_SECRET_KEY") or os.urandom(24)  # set fixed key in production
+app.secret_key = os.getenv("FLASK_SECRET_KEY") or os.urandom(24)
 
 # ---------- OAuth Config ----------
 APP_ID = os.getenv("INSTAGRAM_APP_ID")
@@ -25,9 +26,10 @@ AUTH_URL = "https://api.instagram.com/oauth/authorize"
 TOKEN_URL = "https://api.instagram.com/oauth/access_token"
 GRAPH_URL = "https://graph.instagram.com"
 
-# ---------- Single ID Cookie Config ----------
-COOKIE_FILE = Path(os.getenv("IG_COOKIE_FILE", "ig_cookie.json"))
-QUEUE_FILE = Path(os.getenv("IG_REPORT_QUEUE_FILE", "report_queue.json"))
+# ---------- Persistence Paths (Render-safe default in /tmp if not set) ----------
+DEFAULT_DIR = Path("/tmp") if Path("/tmp").exists() else Path(".")
+COOKIE_FILE = Path(os.getenv("IG_COOKIE_FILE", str(DEFAULT_DIR / "ig_cookie.json")))
+QUEUE_FILE = Path(os.getenv("IG_REPORT_QUEUE_FILE", str(DEFAULT_DIR / "report_queue.json")))
 
 # ---------- Report Reasons (Review / Queue Audit Only) ----------
 REPORT_REASONS = {
@@ -42,17 +44,16 @@ REPORT_REASONS = {
     "nudity": {"code": 9, "label": "Nudity or Sexual Activity", "desc": "Niyamon ke khilaf sexual content"},
     "self_harm": {"code": 10, "label": "Suicide or Self-Injury", "desc": "Self-harm related content"},
     "illegal_goods": {"code": 11, "label": "Sale of Illegal or Regulated Goods", "desc": "Illegal products ki selling"},
-    "something_else": {"code": 12, "label": "Something Else", "desc": "Koi doosri cheez"},
+    "something_else": {"code": 12, "label": "Something Else", "desc": "Koi doosri genuine violation"},
 }
 
-# ---------- Global State (thread-safe) ----------
 state = {
     "running": False,
     "interval": 10,
     "countdown": 10,
     "elapsed": 0,
     "cycles": 0,
-    "mode": "oauth",  # "oauth" | "cookie"
+    "mode": "cookie",  # "oauth" | "cookie"
     "oauth_token": None,
     "oauth_user_id": None,
     "cookie_data": {
@@ -61,6 +62,13 @@ state = {
         "jar": {},
         "user_id": "",
         "updated_at": None,
+    },
+    "target": {
+        "raw": "",
+        "username": "",
+        "user_id": "",
+        "reason": "spam",
+        "notes": "",
     },
     "media": [],
     "logs": [],
@@ -78,7 +86,6 @@ def add_log(msg: str):
 
 
 def parse_cookie_string(raw_cookie: str) -> dict:
-    """Convert 'k1=v1; k2=v2' header string into a dict."""
     jar = {}
     for part in raw_cookie.split(";"):
         part = part.strip()
@@ -89,8 +96,32 @@ def parse_cookie_string(raw_cookie: str) -> dict:
     return jar
 
 
+def parse_target_input(raw_target: str) -> dict:
+    raw = (raw_target or "").strip()
+    user_id = ""
+    username = ""
+
+    if raw.isdigit():
+        user_id = raw
+    elif raw:
+        if "://" in raw:
+            path = urlparse(raw).path.strip("/")
+            parts = [p for p in path.split("/") if p]
+            if parts and parts[0] not in ("p", "reel", "reels", "tv", "stories"):
+                username = parts[0].lstrip("@")
+        else:
+            cleaned = raw.lstrip("@").strip("/")
+            if cleaned.isdigit():
+                user_id = cleaned
+            else:
+                username = re.sub(r"[^A-Za-z0-9._]", "", cleaned)
+
+    return {"raw": raw, "username": username, "user_id": user_id}
+
+
 def save_cookie_to_disk():
     with state_lock:
+        COOKIE_FILE.parent.mkdir(parents=True, exist_ok=True)
         COOKIE_FILE.write_text(json.dumps(state["cookie_data"], indent=2), encoding="utf-8")
 
 
@@ -116,6 +147,7 @@ def load_cookie_from_disk():
 
 def save_queue_to_disk():
     with state_lock:
+        QUEUE_FILE.parent.mkdir(parents=True, exist_ok=True)
         QUEUE_FILE.write_text(json.dumps(report_queue, indent=2), encoding="utf-8")
 
 
@@ -137,7 +169,6 @@ load_queue_from_disk()
 
 
 def fetch_media_oauth(access_token: str):
-    """Fetch recent media using Instagram Graph API."""
     url = f"{GRAPH_URL}/me/media"
     params = {
         "fields": "id,caption,media_type,media_url,permalink,timestamp",
@@ -149,14 +180,13 @@ def fetch_media_oauth(access_token: str):
     return resp.json().get("data", [])
 
 
-def fetch_media_with_cookie(cookie_jar: dict, user_id: str):
-    """Fetch media using a single Instagram account's cookies."""
+def fetch_media_with_cookie(cookie_jar: dict, fallback_uid: str, target_uid: str):
     if not cookie_jar.get("sessionid"):
         raise ValueError("Cookie me 'sessionid' missing hai.")
 
-    target_uid = user_id or cookie_jar.get("ds_user_id")
-    if not target_uid:
-        raise ValueError("Cookie me 'ds_user_id' missing hai.")
+    uid = target_uid or fallback_uid or cookie_jar.get("ds_user_id")
+    if not uid:
+        raise ValueError("Target User ID ya ds_user_id missing hai.")
 
     headers = {
         "User-Agent": (
@@ -170,7 +200,7 @@ def fetch_media_with_cookie(cookie_jar: dict, user_id: str):
     if cookie_jar.get("csrftoken"):
         headers["X-CSRFToken"] = cookie_jar["csrftoken"]
 
-    url = f"https://www.instagram.com/api/v1/feed/user/{target_uid}/"
+    url = f"https://www.instagram.com/api/v1/feed/user/{uid}/"
     resp = requests.get(url, headers=headers, cookies=cookie_jar, timeout=10)
     resp.raise_for_status()
     items = (resp.json().get("items") or [])[:20]
@@ -179,9 +209,7 @@ def fetch_media_with_cookie(cookie_jar: dict, user_id: str):
             "id": item.get("id") or item.get("pk"),
             "caption": (item.get("caption") or {}).get("text", ""),
             "media_type": item.get("media_type"),
-            "media_url": (
-                (item.get("image_versions2") or {}).get("candidates", [{}])[0].get("url")
-            ),
+            "media_url": ((item.get("image_versions2") or {}).get("candidates", [{}])[0].get("url")),
             "permalink": f"https://www.instagram.com/p/{item.get('code')}/" if item.get("code") else "",
             "timestamp": item.get("taken_at"),
         }
@@ -189,25 +217,40 @@ def fetch_media_with_cookie(cookie_jar: dict, user_id: str):
     ]
 
 
-def fetch_current_media_snapshot():
+def record_target_audit_entry(cycle_num: int):
     with state_lock:
-        mode = state["mode"]
-        oauth_token = state["oauth_token"]
-        cookie_jar = dict(state["cookie_data"].get("jar") or {})
+        target = dict(state["target"])
+        cookie_ready = bool((state["cookie_data"].get("jar") or {}).get("sessionid"))
         cookie_uid = state["cookie_data"].get("user_id", "")
+        reason_key = target.get("reason") if target.get("reason") in REPORT_REASONS else "something_else"
+        target_label = target.get("raw") or target.get("user_id") or target.get("username")
+        if not target_label:
+            return None
 
-    if mode == "cookie":
-        return fetch_media_with_cookie(cookie_jar, cookie_uid), "cookie"
-    if not oauth_token:
-        return None, "oauth"
-    return fetch_media_oauth(oauth_token), "oauth"
+        entry = {
+            "id": len(report_queue) + 1,
+            "target_url": target_label,
+            "target_username": target.get("username", ""),
+            "target_user_id": target.get("user_id", ""),
+            "reason": reason_key,
+            "reason_label": REPORT_REASONS[reason_key]["label"],
+            "cookie_ready": cookie_ready,
+            "actor_user_id": cookie_uid,
+            "notes": target.get("notes", ""),
+            "cycle": cycle_num,
+            "status": "queued_for_manual_review",
+            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        report_queue.append(entry)
+
+    save_queue_to_disk()
+    return entry
 
 
 def background_ticker():
-    """Background thread: update countdown, cycles, and fetch media."""
     while True:
         time.sleep(1)
-        should_fetch = False
+        should_run = False
         cycle_num = 0
 
         with state_lock:
@@ -218,26 +261,40 @@ def background_ticker():
                     state["cycles"] += 1
                     cycle_num = state["cycles"]
                     state["countdown"] = state["interval"]
-                    should_fetch = True
+                    should_run = True
 
-        if should_fetch:
+        if should_run:
+            entry = record_target_audit_entry(cycle_num)
+            if entry:
+                add_log(f"Audit queued ({entry['reason']}) for {entry['target_url']} [cycle #{cycle_num}]")
+
             try:
-                media, source = fetch_current_media_snapshot()
-                if media is None:
-                    add_log("No OAuth access token - skipping fetch")
+                with state_lock:
+                    mode = state["mode"]
+                    oauth_token = state["oauth_token"]
+                    jar = dict(state["cookie_data"].get("jar") or {})
+                    cookie_uid = state["cookie_data"].get("user_id", "")
+                    target_uid = state["target"].get("user_id", "")
+
+                if mode == "cookie":
+                    media = fetch_media_with_cookie(jar, cookie_uid, target_uid)
+                elif oauth_token:
+                    media = fetch_media_oauth(oauth_token)
                 else:
+                    media = None
+
+                if media is not None:
                     with state_lock:
                         state["media"] = media
-                    add_log(f"Fetched {len(media)} items via {source} (cycle #{cycle_num})")
+                    add_log(f"Fetched {len(media)} items (cycle #{cycle_num})")
             except Exception as e:
-                add_log(f"API error: {e}")
+                add_log(f"Fetch error: {e}")
 
 
 thread = threading.Thread(target=background_ticker, daemon=True)
 thread.start()
 
 
-# ---------- Routes ----------
 @app.route("/")
 def index():
     return render_template("index.html")
@@ -251,8 +308,7 @@ def login():
         "scope": "user_profile,user_media",
         "response_type": "code",
     }
-    url = f"{AUTH_URL}?{requests.compat.urlencode(params)}"
-    return redirect(url)
+    return redirect(f"{AUTH_URL}?{requests.compat.urlencode(params)}")
 
 
 @app.route("/oauth/callback")
@@ -260,27 +316,26 @@ def oauth_callback():
     code = request.args.get("code")
     if not code:
         return "Missing code", 400
-
-    data = {
-        "client_id": APP_ID,
-        "client_secret": APP_SECRET,
-        "grant_type": "authorization_code",
-        "redirect_uri": REDIRECT_URI,
-        "code": code,
-    }
-    resp = requests.post(TOKEN_URL, data=data, timeout=15)
+    resp = requests.post(
+        TOKEN_URL,
+        data={
+            "client_id": APP_ID,
+            "client_secret": APP_SECRET,
+            "grant_type": "authorization_code",
+            "redirect_uri": REDIRECT_URI,
+            "code": code,
+        },
+        timeout=15,
+    )
     if resp.status_code != 200:
         return f"Token exchange failed: {resp.text}", 400
-
     token_data = resp.json()
     session["access_token"] = token_data["access_token"]
     session["user_id"] = token_data["user_id"]
-
     with state_lock:
         state["oauth_token"] = token_data["access_token"]
         state["oauth_user_id"] = token_data["user_id"]
         state["mode"] = "oauth"
-
     add_log(f"Logged in with user ID: {token_data['user_id']}")
     return redirect("/")
 
@@ -295,35 +350,30 @@ def logout():
     return redirect("/")
 
 
-# ---------- Single ID Cookie Routes ----------
-@app.route("/cookie", methods=["GET"])
-def get_cookie():
-    with state_lock:
-        info = state["cookie_data"]
-        jar = info.get("jar") or {}
-        return jsonify({
-            "mode": state["mode"],
-            "label": info["label"],
-            "user_id": info.get("user_id") or jar.get("ds_user_id", ""),
-            "has_sessionid": bool(jar.get("sessionid")),
-            "has_csrftoken": bool(jar.get("csrftoken")),
-            "keys": sorted(list(jar.keys())),
-            "updated_at": info.get("updated_at"),
-        })
+@app.route("/cookie", methods=["GET", "POST", "DELETE"])
+def cookie_route():
+    if request.method == "GET":
+        with state_lock:
+            info = state["cookie_data"]
+            jar = info.get("jar") or {}
+            return jsonify({
+                "mode": state["mode"],
+                "label": info["label"],
+                "user_id": info.get("user_id") or jar.get("ds_user_id", ""),
+                "has_sessionid": bool(jar.get("sessionid")),
+                "updated_at": info.get("updated_at"),
+            })
 
+    if request.method == "DELETE":
+        with state_lock:
+            state["cookie_data"] = {"label": "Instagram ID", "raw": "", "jar": {}, "user_id": "", "updated_at": None}
+        save_cookie_to_disk()
+        add_log("Cleared Instagram cookie")
+        return jsonify({"status": "deleted"})
 
-@app.route("/cookie", methods=["POST"])
-def save_cookie():
-    """Save single Instagram ID cookie via raw_cookie string or cookies dict."""
     payload = request.get_json(silent=True) or {}
     raw_cookie = (payload.get("raw_cookie") or "").strip()
-    cookie_dict = payload.get("cookies") if isinstance(payload.get("cookies"), dict) else {}
-
     jar = parse_cookie_string(raw_cookie) if raw_cookie else {}
-    for k, v in cookie_dict.items():
-        if v is not None and str(v).strip():
-            jar[str(k).strip()] = unquote(str(v).strip())
-
     if not jar.get("sessionid"):
         return jsonify({"error": "sessionid cookie is required"}), 400
 
@@ -334,37 +384,48 @@ def save_cookie():
     with state_lock:
         state["cookie_data"] = {
             "label": label,
-            "raw": raw_cookie or "; ".join(f"{k}={v}" for k, v in jar.items()),
+            "raw": raw_cookie,
             "jar": jar,
             "user_id": user_id,
             "updated_at": now_str,
         }
-        if payload.get("use_cookie_mode", True):
-            state["mode"] = "cookie"
+        state["mode"] = "cookie"
 
     save_cookie_to_disk()
-    add_log(f"Saved cookie for {label} (uid={user_id or 'unknown'})")
+    add_log(f"Saved single ID cookie ({label}, uid={user_id or 'unknown'})")
     return jsonify({"status": "saved", "user_id": user_id})
 
 
-@app.route("/cookie", methods=["DELETE"])
-def delete_cookie():
+@app.route("/target", methods=["GET", "POST"])
+def target_route():
+    if request.method == "GET":
+        with state_lock:
+            return jsonify(state["target"])
+
+    payload = request.get_json(silent=True) or {}
+    raw_target = (payload.get("target") or payload.get("target_url") or "").strip()
+    reason = (payload.get("reason") or "spam").strip().lower()
+    notes = (payload.get("notes") or "").strip()
+
+    if not raw_target:
+        return jsonify({"error": "Instagram user ID ya link required hai"}), 400
+    if reason not in REPORT_REASONS:
+        return jsonify({"error": "Invalid reason", "allowed": list(REPORT_REASONS.keys())}), 400
+
+    parsed = parse_target_input(raw_target)
     with state_lock:
-        state["cookie_data"] = {
-            "label": "Instagram ID",
-            "raw": "",
-            "jar": {},
-            "user_id": "",
-            "updated_at": None,
+        state["target"] = {
+            "raw": parsed["raw"],
+            "username": parsed["username"],
+            "user_id": parsed["user_id"],
+            "reason": reason,
+            "notes": notes,
         }
-        if state["mode"] == "cookie":
-            state["mode"] = "oauth"
-    save_cookie_to_disk()
-    add_log("Cleared Instagram cookie")
-    return jsonify({"status": "deleted"})
+
+    add_log(f"Target set: {raw_target} (reason={reason})")
+    return jsonify({"status": "saved", "target": state["target"]})
 
 
-# ---------- Report Reasons & Audit Queue Routes ----------
 @app.route("/report-reasons", methods=["GET"])
 def get_report_reasons():
     return jsonify(REPORT_REASONS)
@@ -377,7 +438,7 @@ def manage_report_queue():
             return jsonify({"count": len(report_queue), "items": list(report_queue)})
 
     payload = request.get_json(silent=True) or {}
-    reason_key = (payload.get("reason") or "").strip().lower()
+    reason_key = (payload.get("reason") or "spam").strip().lower()
     target_url = (payload.get("target_url") or "").strip()
     notes = (payload.get("notes") or "").strip()
 
@@ -397,6 +458,7 @@ def manage_report_queue():
             "cookie_ready": cookie_ready,
             "actor_user_id": cookie_uid,
             "notes": notes,
+            "cycle": state["cycles"],
             "status": "queued_for_manual_review",
             "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         }
@@ -411,25 +473,17 @@ def manage_report_queue():
 def export_report_queue_csv():
     with state_lock:
         rows = list(report_queue)
-
     buf = io.StringIO()
     writer = csv.DictWriter(
         buf,
         fieldnames=[
-            "id",
-            "target_url",
-            "reason",
-            "reason_label",
-            "cookie_ready",
-            "actor_user_id",
-            "notes",
-            "status",
-            "created_at",
+            "id", "target_url", "target_username", "target_user_id",
+            "reason", "reason_label", "cookie_ready", "actor_user_id",
+            "notes", "cycle", "status", "created_at",
         ],
     )
     writer.writeheader()
     writer.writerows(rows)
-
     return Response(
         buf.getvalue(),
         mimetype="text/csv",
@@ -437,21 +491,16 @@ def export_report_queue_csv():
     )
 
 
-# ---------- Polling & State Routes ----------
 @app.route("/state", methods=["GET"])
 def get_state():
     with state_lock:
-        elapsed_seconds = state["elapsed"]
-        hours = elapsed_seconds // 3600
-        minutes = (elapsed_seconds % 3600) // 60
-        seconds = elapsed_seconds % 60
-        elapsed_str = f"{hours:02d}:{minutes:02d}:{seconds:02d}"
-
-        token = session.get("access_token") or state["oauth_token"]
+        elapsed = state["elapsed"]
+        elapsed_str = f"{elapsed // 3600:02d}:{(elapsed % 3600) // 60:02d}:{elapsed % 60:02d}"
         jar = state["cookie_data"].get("jar") or {}
         cookie_ready = bool(jar.get("sessionid"))
+        token = session.get("access_token") or state["oauth_token"]
 
-        payload = {
+        return jsonify({
             "running": state["running"],
             "interval": state["interval"],
             "countdown": state["countdown"],
@@ -464,75 +513,86 @@ def get_state():
                 "ready": cookie_ready,
                 "updated_at": state["cookie_data"].get("updated_at"),
             },
+            "target": dict(state["target"]),
             "report_queue_count": len(report_queue),
             "media": state["media"],
             "logs": state["logs"][:50],
-            "user": {"id": state["oauth_user_id"]} if state["oauth_user_id"] else {},
-            "authenticated": bool(token) if state["mode"] == "oauth" else cookie_ready,
-        }
-
-    if state["mode"] == "oauth" and token:
-        try:
-            resp = requests.get(f"{GRAPH_URL}/me", params={"access_token": token}, timeout=5)
-            if resp.status_code == 200:
-                payload["user"] = resp.json()
-        except Exception:
-            pass
-
-    return jsonify(payload)
+            "authenticated": cookie_ready if state["mode"] == "cookie" else bool(token),
+        })
 
 
 @app.route("/start", methods=["POST"])
 def start():
     data = request.get_json(silent=True) or {}
-    mode = data.get("mode")
+    raw_cookie = (data.get("raw_cookie") or "").strip()
+    raw_target = (data.get("target") or "").strip()
+    reason = (data.get("reason") or "").strip().lower()
+
+    if raw_cookie:
+        jar = parse_cookie_string(raw_cookie)
+        if not jar.get("sessionid"):
+            return jsonify({"error": "Cookie me sessionid zaroori hai"}), 400
+        with state_lock:
+            state["cookie_data"] = {
+                "label": (data.get("label") or "Instagram ID").strip(),
+                "raw": raw_cookie,
+                "jar": jar,
+                "user_id": str(data.get("cookie_user_id") or jar.get("ds_user_id") or "").strip(),
+                "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            }
+            state["mode"] = "cookie"
+        save_cookie_to_disk()
+
+    if raw_target or reason:
+        with state_lock:
+            current_target = raw_target or state["target"].get("raw", "")
+            current_reason = reason if reason in REPORT_REASONS else state["target"].get("reason", "spam")
+            if not current_target:
+                return jsonify({"error": "Target Instagram user ID ya link zaroori hai"}), 400
+            parsed = parse_target_input(current_target)
+            state["target"] = {
+                "raw": parsed["raw"],
+                "username": parsed["username"],
+                "user_id": parsed["user_id"],
+                "reason": current_reason,
+                "notes": (data.get("notes") or state["target"].get("notes") or "").strip(),
+            }
 
     with state_lock:
-        if mode in ("oauth", "cookie"):
-            state["mode"] = mode
-
+        cookie_ready = bool((state["cookie_data"].get("jar") or {}).get("sessionid"))
+        target_ready = bool(state["target"].get("raw"))
         active_mode = state["mode"]
         oauth_token = session.get("access_token") or state["oauth_token"]
-        if oauth_token:
-            state["oauth_token"] = oauth_token
-        cookie_ready = bool((state["cookie_data"].get("jar") or {}).get("sessionid"))
 
-    if active_mode == "oauth" and not oauth_token:
-        return jsonify({"error": "Not authenticated via OAuth"}), 401
     if active_mode == "cookie" and not cookie_ready:
-        return jsonify({"error": "Instagram cookie is missing"}), 400
+        return jsonify({"error": "Pehle single ID cookie dalein"}), 400
+    if active_mode == "oauth" and not oauth_token:
+        return jsonify({"error": "OAuth login missing"}), 401
+    if not target_ready:
+        return jsonify({"error": "Pehle Instagram user ID ya link dalein"}), 400
 
     try:
-        interval = max(1, int(data.get("interval", 10)))
+        interval = max(2, int(data.get("interval", 10)))
     except Exception:
         interval = 10
 
     with state_lock:
-        if not state["running"]:
-            state["running"] = True
-            state["interval"] = interval
-            state["countdown"] = interval
-            state["elapsed"] = 0
-            state["cycles"] = 0
-            add_log(f"Started polling ({active_mode})")
+        state["running"] = True
+        state["interval"] = interval
+        state["countdown"] = interval
+        state["elapsed"] = 0
+        state["cycles"] = 0
 
-    try:
-        initial_media, _ = fetch_current_media_snapshot()
-        if initial_media is not None:
-            with state_lock:
-                state["media"] = initial_media
-    except Exception as e:
-        add_log(f"Initial fetch error: {e}")
-
-    return jsonify({"status": "started", "mode": active_mode})
+    entry = record_target_audit_entry(0)
+    add_log(f"Started ({active_mode}) for {state['target']['raw']} [reason={state['target']['reason']}]")
+    return jsonify({"status": "started", "queued": entry})
 
 
 @app.route("/stop", methods=["POST"])
 def stop():
     with state_lock:
-        if state["running"]:
-            state["running"] = False
-            add_log("Stopped polling")
+        state["running"] = False
+    add_log("Stopped")
     return jsonify({"status": "stopped"})
 
 
