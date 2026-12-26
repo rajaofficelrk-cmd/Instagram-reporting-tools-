@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes">
   <title>Raja Legend – Moderation</title>
   <style>
-    * { margin:0; padding:0; box-sizing:border-box; }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
       background: #0a0a0a;
       color: #00ffc8;
@@ -14,512 +14,602 @@
       padding: 16px;
       display: flex;
       justify-content: center;
-      align-items: center;
+      align-items: flex-start;
     }
     .container {
-      max-width: 700px;
+      max-width: 740px;
       width: 100%;
       background: #111;
       border: 2px solid #00ffc8;
       border-radius: 12px;
       padding: 24px 20px;
-      box-shadow: 0 0 30px rgba(0,255,200,0.15);
+      box-shadow: 0 0 30px rgba(0, 255, 200, 0.15);
     }
     .header {
       text-align: center;
-      font-size: 1.1rem;
+      font-size: 1.05rem;
       font-weight: bold;
       letter-spacing: 1px;
       word-break: break-word;
       color: #00ffc8;
-      text-shadow: 0 0 10px #00ffc866;
       border-bottom: 1px solid #00ffc844;
-      padding-bottom: 16px;
-      margin-bottom: 20px;
-      line-height: 1.6;
-      animation: glitch 3s infinite;
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+      line-height: 1.5;
     }
-    @keyframes glitch {
-      0% { text-shadow: 2px 0 #ff00c8, -2px 0 #00ffff; }
-      25% { text-shadow: -2px 0 #ff00c8, 2px 0 #00ffff; }
-      50% { text-shadow: 2px 2px #ff00c8, -2px -2px #00ffff; }
-      75% { text-shadow: -2px -2px #ff00c8, 2px 2px #00ffff; }
-      100% { text-shadow: 0 0 #ff00c8, 0 0 #00ffff; }
+    .card {
+      background: #0d0d0d;
+      border: 1px solid #00ffc844;
+      border-radius: 8px;
+      padding: 14px;
+      margin-bottom: 14px;
     }
-
-    .auth-section {
+    .card-top {
       display: flex;
       justify-content: space-between;
       align-items: center;
       flex-wrap: wrap;
-      background: #0d0d0d;
-      border: 1px solid #00ffc844;
-      border-radius: 8px;
-      padding: 10px 16px;
-      margin-bottom: 16px;
+      gap: 8px;
+      margin-bottom: 10px;
     }
-    .auth-section .status {
+    .status-row {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 0.88rem;
     }
-    .auth-section .status .dot {
-      display: inline-block;
+    .dot {
       width: 10px;
       height: 10px;
       border-radius: 50%;
       background: #ff4466;
+      display: inline-block;
     }
-    .auth-section .status .dot.connected {
+    .dot.on {
       background: #00ffc8;
-      box-shadow: 0 0 15px #00ffc8;
+      box-shadow: 0 0 12px #00ffc8;
     }
-    .auth-section .btn-small {
-      padding: 6px 16px;
-      border: 1px solid #00ffc8;
-      border-radius: 20px;
-      background: transparent;
-      color: #00ffc8;
-      cursor: pointer;
-      font-family: 'Courier New', monospace;
-      text-transform: uppercase;
-      font-size: 0.7rem;
-      letter-spacing: 1px;
-      transition: 0.2s;
+    .meta {
+      font-size: 0.76rem;
+      color: #00ffc8aa;
     }
-    .auth-section .btn-small:hover {
-      background: #00ffc822;
-    }
-    .auth-section .btn-small.logout {
-      border-color: #ff4466;
-      color: #ff4466;
-    }
-    .auth-section .btn-small.logout:hover {
-      background: #ff446622;
-    }
-
-    .field { margin-bottom: 18px; }
     label {
       display: block;
-      font-size: 0.85rem;
+      font-size: 0.78rem;
       text-transform: uppercase;
-      letter-spacing: 2px;
+      letter-spacing: 1.2px;
       color: #00ffc8aa;
       margin-bottom: 5px;
     }
-    input, select {
+    .field { margin-bottom: 12px; }
+    .row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    input, select, textarea {
       width: 100%;
-      padding: 12px 14px;
-      background: #1a1a1a;
+      padding: 10px 12px;
+      background: #181818;
       border: 1px solid #00ffc866;
       border-radius: 8px;
       color: #00ffc8;
       font-family: 'Courier New', monospace;
-      font-size: 1rem;
+      font-size: 0.9rem;
       outline: none;
-      transition: 0.2s;
     }
-    input:focus, select:focus {
+    textarea {
+      min-height: 68px;
+      resize: vertical;
+    }
+    input:focus, select:focus, textarea:focus {
       border-color: #00ffc8;
-      box-shadow: 0 0 12px #00ffc844;
       background: #000;
     }
-    input::placeholder { color: #00ffc866; }
-
-    .btn-group {
-      display: flex;
-      gap: 12px;
-      flex-wrap: wrap;
-      margin: 16px 0;
-    }
-    .btn {
-      flex: 1;
-      padding: 14px 10px;
-      border: 2px solid #00ffc8;
+    .btn-small {
+      padding: 7px 12px;
+      border: 1px solid #00ffc8;
       border-radius: 8px;
       background: transparent;
       color: #00ffc8;
       font-family: 'Courier New', monospace;
-      font-weight: bold;
-      font-size: 1rem;
+      font-size: 0.74rem;
       text-transform: uppercase;
-      letter-spacing: 2px;
       cursor: pointer;
-      transition: 0.25s;
-      min-width: 100px;
+      text-decoration: none;
+      display: inline-block;
     }
-    .btn:hover {
+    .btn-small:hover { background: #00ffc822; }
+    .btn-small.danger { border-color: #ff4466; color: #ff4466; }
+    .btn-small.danger:hover { background: #ff446622; }
+    .btn-small.warn { border-color: #ffaa00; color: #ffaa00; }
+    .btn-small.warn:hover { background: #ffaa0022; }
+    .btn-group {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin: 12px 0;
+    }
+    .btn {
+      flex: 1;
+      min-width: 120px;
+      padding: 13px 10px;
+      border: 2px solid #00ffc8;
+      border-radius: 8px;
       background: #00ffc822;
-      box-shadow: 0 0 20px #00ffc844;
+      color: #00ffc8;
+      font-family: 'Courier New', monospace;
+      font-weight: bold;
+      font-size: 0.95rem;
+      text-transform: uppercase;
+      letter-spacing: 1.5px;
+      cursor: pointer;
     }
-    .btn:active { transform: scale(0.96); }
-    .btn-start { background: #00ffc822; border-color: #00ffc8; }
-    .btn-start:hover { background: #00ffc844; }
-    .btn-stop { border-color: #ff4466; color: #ff4466; }
-    .btn-stop:hover { background: #ff446622; box-shadow: 0 0 20px #ff446644; }
-    .btn-manual { border-color: #ffaa00; color: #ffaa00; background: #ffaa0022; }
-    .btn-manual:hover { background: #ffaa0044; box-shadow: 0 0 20px #ffaa0044; }
-    .btn:disabled { opacity: 0.4; pointer-events: none; filter: grayscale(0.5); }
+    .btn:hover { background: #00ffc83b; }
+    .btn-stop {
+      border-color: #ff4466;
+      color: #ff4466;
+      background: transparent;
+    }
+    .btn-stop:hover { background: #ff446622; }
+    .btn:disabled { opacity: 0.4; pointer-events: none; }
 
-    .monitor-grid {
+    .monitor {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 8px 16px;
       background: #0d0d0d;
       border: 1px solid #00ffc844;
       border-radius: 8px;
-      padding: 12px 16px;
-      margin: 12px 0;
-      font-size: 0.9rem;
+      padding: 12px 14px;
+      margin-bottom: 14px;
+      font-size: 0.88rem;
     }
-    .monitor-grid .item {
-      display: flex;
-      justify-content: space-between;
-      padding: 4px 0;
-    }
-    .monitor-grid .item .label { color: #00ffc8aa; }
-    .monitor-grid .item .value { font-weight: bold; color: #00ffc8; }
-    .monitor-grid .status-indicator {
+    .monitor .full {
       grid-column: 1 / -1;
       display: flex;
       align-items: center;
-      gap: 10px;
-      padding: 6px 0;
+      gap: 8px;
       border-bottom: 1px solid #00ffc833;
-      margin-bottom: 4px;
+      padding-bottom: 6px;
     }
-    .status-dot {
-      display: inline-block;
-      width: 12px;
-      height: 12px;
-      border-radius: 50%;
-      background: #ff4466;
-      transition: 0.3s;
+    .monitor .stat {
+      display: flex;
+      justify-content: space-between;
     }
-    .status-dot.running {
-      background: #00ffc8;
-      box-shadow: 0 0 20px #00ffc8;
-    }
-    .status-text {
-      font-weight: bold;
-      text-transform: uppercase;
-      letter-spacing: 2px;
-      font-size: 0.9rem;
-    }
-    .status-text.running { color: #00ffc8; }
-    .status-text.stopped { color: #ff4466; }
-
     .media-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(135px, 1fr));
       gap: 10px;
-      margin: 12px 0;
-      max-height: 250px;
+      max-height: 240px;
       overflow-y: auto;
-      padding: 4px;
+      margin-top: 6px;
     }
-    .media-item {
-      background: #1a1a1a;
-      border: 1px solid #00ffc844;
+    .media-card {
+      background: #171717;
+      border: 1px solid #00ffc83d;
       border-radius: 8px;
       padding: 6px;
+      font-size: 0.72rem;
       text-align: center;
-      font-size: 0.7rem;
-      transition: 0.2s;
     }
-    .media-item img {
+    .media-card img {
       width: 100%;
       aspect-ratio: 1;
       object-fit: cover;
       border-radius: 4px;
       background: #000;
     }
-    .media-item .caption {
-      color: #00ffc8aa;
+    .media-card .cap {
+      margin-top: 4px;
+      color: #00ffc8bb;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      margin-top: 4px;
-    }
-    .media-item .report-link {
-      display: inline-block;
-      margin-top: 4px;
-      padding: 2px 8px;
-      border: 1px solid #ffaa00;
-      border-radius: 12px;
-      color: #ffaa00;
-      font-size: 0.6rem;
-      text-decoration: none;
-      text-transform: uppercase;
-    }
-    .media-item .report-link:hover {
-      background: #ffaa0022;
-    }
-
-    .log-container {
-      margin-top: 20px;
-      border-top: 1px solid #00ffc844;
-      padding-top: 16px;
-    }
-    .log-container .log-title {
-      font-size: 0.8rem;
-      text-transform: uppercase;
-      letter-spacing: 2px;
-      color: #00ffc8aa;
-      margin-bottom: 8px;
     }
     .log-box {
-      background: #0a0a0a;
+      background: #080808;
       border: 1px solid #00ffc833;
       border-radius: 8px;
-      padding: 10px 14px;
-      max-height: 150px;
+      padding: 10px 12px;
+      max-height: 165px;
       overflow-y: auto;
-      font-size: 0.85rem;
+      font-size: 0.82rem;
       line-height: 1.5;
-      color: #00ffc8bb;
     }
-    .log-box .log-entry { padding: 2px 0; border-bottom: 1px solid #00ffc811; }
-    .log-box .log-entry .time { color: #00ffc866; margin-right: 10px; }
-
-    .log-box::-webkit-scrollbar { width: 5px; }
-    .log-box::-webkit-scrollbar-track { background: #1a1a1a; }
-    .log-box::-webkit-scrollbar-thumb { background: #00ffc866; border-radius: 10px; }
-
-    @media (max-width: 480px) {
-      .container { padding: 16px 12px; }
-      .header { font-size: 0.9rem; }
-      .btn { font-size: 0.8rem; padding: 12px 6px; min-width: 70px; }
-      .monitor-grid { grid-template-columns: 1fr; }
-      .media-grid { grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); }
+    .log-entry {
+      border-bottom: 1px solid #00ffc812;
+      padding: 2px 0;
+    }
+    .log-time { color: #00ffc877; margin-right: 8px; }
+    @media (max-width: 540px) {
+      .row-2, .monitor { grid-template-columns: 1fr; }
     }
   </style>
 </head>
 <body>
 <div class="container">
-
-  <!-- HEADER -->
   <div class="header">
     ◄⸻̅͟ˣ͠𓆩𝐑꯭꘍꯭֟፝͡᪂꘍꯭ 𝐋꯭𖾝ԍ𖾝꯭֟፝͡᎔꯭𑀘𓆪꯭ˣ͢
   </div>
 
-  <!-- AUTH SECTION -->
-  <div class="auth-section">
-    <div class="status">
-      <span class="dot" id="authDot"></span>
-      <span id="authStatus">Not connected</span>
+  <!-- AUTH / MODE -->
+  <div class="card">
+    <div class="card-top">
+      <div class="status-row">
+        <span class="dot" id="authDot"></span>
+        <span id="authStatus">Not connected</span>
+        <span class="meta" id="modeBadge">[mode: cookie]</span>
+      </div>
+      <div>
+        <button class="btn-small" id="loginBtn" type="button">🔑 OAuth Login</button>
+        <button class="btn-small danger" id="logoutBtn" type="button" style="display:none;">Logout</button>
+      </div>
     </div>
-    <div>
-      <button class="btn-small" id="loginBtn">🔑 Connect</button>
-      <button class="btn-small logout" id="logoutBtn" style="display:none;">Logout</button>
+    <div class="row-2">
+      <div class="field" style="margin:0;">
+        <label for="authMode">Mode</label>
+        <select id="authMode">
+          <option value="cookie">Single ID Cookie</option>
+          <option value="oauth">OAuth (Graph API)</option>
+        </select>
+      </div>
+      <div class="field" style="margin:0;">
+        <label for="interval">Interval (seconds)</label>
+        <input type="number" id="interval" value="10" min="2" step="1">
+      </div>
     </div>
   </div>
 
-  <!-- CONTROLS -->
-  <div class="field">
-    <label for="interval">Polling Interval (seconds)</label>
-    <input type="number" id="interval" value="10" min="2" step="1">
+  <!-- STEP 1: SINGLE ID COOKIE -->
+  <div class="card">
+    <div class="card-top">
+      <label style="margin:0;">1. Single ID Cookie</label>
+      <span class="meta" id="cookieMeta">No cookie saved</span>
+    </div>
+    <div class="row-2">
+      <div class="field">
+        <label for="cookieLabel">Label</label>
+        <input type="text" id="cookieLabel" placeholder="Instagram ID">
+      </div>
+      <div class="field">
+        <label for="cookieUserId">Cookie User ID (ds_user_id)</label>
+        <input type="text" id="cookieUserId" placeholder="Optional if inside cookie">
+      </div>
+    </div>
+    <div class="field">
+      <label for="rawCookie">Cookie String (sessionid, csrftoken, ds_user_id)</label>
+      <textarea id="rawCookie" placeholder="sessionid=...; csrftoken=...; ds_user_id=..."></textarea>
+    </div>
+    <div class="btn-group" style="margin:0;">
+      <button class="btn-small" id="saveCookieBtn" type="button">💾 Save Cookie</button>
+      <button class="btn-small danger" id="clearCookieBtn" type="button">🗑 Clear Cookie</button>
+    </div>
   </div>
 
+  <!-- STEP 2: TARGET USER ID / LINK & REASON -->
+  <div class="card">
+    <div class="card-top">
+      <label style="margin:0;">2. Target Instagram User ID / Link &amp; Reason</label>
+      <a class="btn-small warn" href="/report-queue/export.csv">⬇ Export Queue CSV</a>
+    </div>
+    <div class="row-2">
+      <div class="field">
+        <label for="targetInput">Target User ID / Profile Link</label>
+        <input type="text" id="targetInput" placeholder="https://www.instagram.com/username/ or ID">
+      </div>
+      <div class="field">
+        <label for="reasonSelect">Violation Reason (Audit Queue)</label>
+        <select id="reasonSelect">
+          <option value="spam">Spam – Baar-baar spam karna</option>
+          <option value="scam">Scam or Fraud – Fraud ya dhokha</option>
+          <option value="bullying">Bullying or Harassment – Pareshan karna</option>
+          <option value="hate_speech">Hate Speech or Symbols – Nafrat bhari baatein</option>
+          <option value="violence">Violence or Dangerous Organizations – Hinsa ko badhava dena</option>
+          <option value="false_info">False Information – Galat jaankari</option>
+          <option value="impersonation">Pretending to Be Someone – Fake identity / impersonation</option>
+          <option value="ip_violation">Intellectual Property – Copyright ya trademark violation</option>
+          <option value="nudity">Nudity or Sexual Activity – Niyamon ke khilaf sexual content</option>
+          <option value="self_harm">Suicide or Self-Injury – Self-harm related content</option>
+          <option value="illegal_goods">Sale of Illegal or Regulated Goods – Illegal products ki selling</option>
+          <option value="something_else">Something Else – Koi doosri genuine violation</option>
+        </select>
+      </div>
+    </div>
+    <div class="field" style="margin:0;">
+      <label for="targetNotes">Notes (optional)</label>
+      <input type="text" id="targetNotes" placeholder="Short review note">
+    </div>
+  </div>
+
+  <!-- STEP 3: START / STOP -->
   <div class="btn-group">
-    <button class="btn btn-start" id="startBtn">▶ START</button>
-    <button class="btn btn-stop" id="stopBtn" disabled>⏹ STOP</button>
+    <button class="btn" id="startBtn" type="button">▶ Start</button>
+    <button class="btn btn-stop" id="stopBtn" type="button" disabled>⏹ Stop</button>
   </div>
 
   <!-- LIVE MONITOR -->
-  <div class="monitor-grid">
-    <div class="status-indicator">
-      <span class="status-dot" id="statusDot"></span>
-      <span class="status-text stopped" id="statusText">STOPPED</span>
+  <div class="monitor">
+    <div class="full">
+      <span class="dot" id="runDot"></span>
+      <strong id="runText">STOPPED</strong>
     </div>
-    <div class="item">
-      <span class="label">Next fetch</span>
-      <span class="value" id="countdownDisplay">--</span>
-    </div>
-    <div class="item">
-      <span class="label">Elapsed</span>
-      <span class="value" id="elapsedDisplay">00:00:00</span>
-    </div>
-    <div class="item">
-      <span class="label">Cycles</span>
-      <span class="value" id="cyclesDisplay">0</span>
-    </div>
-    <div class="item">
-      <span class="label">Interval</span>
-      <span class="value" id="intervalDisplay">10s</span>
-    </div>
+    <div class="stat"><span class="meta">Next fetch</span><strong id="countdownVal">--</strong></div>
+    <div class="stat"><span class="meta">Elapsed</span><strong id="elapsedVal">00:00:00</strong></div>
+    <div class="stat"><span class="meta">Cycles</span><strong id="cyclesVal">0</strong></div>
+    <div class="stat"><span class="meta">Queued</span><strong id="queueVal">0</strong></div>
   </div>
 
-  <!-- MEDIA GALLERY -->
-  <div style="margin-top:12px;">
-    <label style="font-size:0.8rem; text-transform:uppercase; color:#00ffc8aa;">Recent Media</label>
+  <!-- MEDIA -->
+  <div class="card">
+    <label>Recent Media</label>
     <div class="media-grid" id="mediaGrid">
-      <div style="grid-column:1/-1; text-align:center; color:#00ffc866;">No media loaded – start polling or connect account.</div>
+      <div class="meta" style="grid-column:1/-1; text-align:center;">No media loaded yet.</div>
     </div>
   </div>
 
-  <!-- LOG -->
-  <div class="log-container">
-    <div class="log-title">📋 Activity Log</div>
+  <!-- LOGS -->
+  <div class="card" style="margin-bottom:0;">
+    <label>Activity Log</label>
     <div class="log-box" id="logBox">
-      <div class="log-entry"><span class="time">[init]</span> Ready.</div>
+      <div class="log-entry"><span class="log-time">[init]</span> Ready.</div>
     </div>
   </div>
-
 </div>
 
 <script>
 (function() {
   'use strict';
 
-  // DOM refs
   const authDot = document.getElementById('authDot');
   const authStatus = document.getElementById('authStatus');
+  const modeBadge = document.getElementById('modeBadge');
+  const authMode = document.getElementById('authMode');
+  const intervalInput = document.getElementById('interval');
   const loginBtn = document.getElementById('loginBtn');
   const logoutBtn = document.getElementById('logoutBtn');
-  const intervalInput = document.getElementById('interval');
+
+  const cookieMeta = document.getElementById('cookieMeta');
+  const cookieLabel = document.getElementById('cookieLabel');
+  const cookieUserId = document.getElementById('cookieUserId');
+  const rawCookie = document.getElementById('rawCookie');
+  const saveCookieBtn = document.getElementById('saveCookieBtn');
+  const clearCookieBtn = document.getElementById('clearCookieBtn');
+
+  const targetInput = document.getElementById('targetInput');
+  const reasonSelect = document.getElementById('reasonSelect');
+  const targetNotes = document.getElementById('targetNotes');
+
   const startBtn = document.getElementById('startBtn');
   const stopBtn = document.getElementById('stopBtn');
-
-  const statusDot = document.getElementById('statusDot');
-  const statusText = document.getElementById('statusText');
-  const countdownDisplay = document.getElementById('countdownDisplay');
-  const elapsedDisplay = document.getElementById('elapsedDisplay');
-  const cyclesDisplay = document.getElementById('cyclesDisplay');
-  const intervalDisplay = document.getElementById('intervalDisplay');
+  const runDot = document.getElementById('runDot');
+  const runText = document.getElementById('runText');
+  const countdownVal = document.getElementById('countdownVal');
+  const elapsedVal = document.getElementById('elapsedVal');
+  const cyclesVal = document.getElementById('cyclesVal');
+  const queueVal = document.getElementById('queueVal');
   const mediaGrid = document.getElementById('mediaGrid');
   const logBox = document.getElementById('logBox');
 
-  let running = false;
-  let authenticated = false;
+  let modeDirty = false;
+  let targetDirty = false;
 
-  // ---------- Fetch state ----------
-  function fetchState() {
-    fetch('/state')
-      .then(res => res.json())
-      .then(data => {
-        // Auth
-        authenticated = data.authenticated;
-        if (authenticated && data.user && data.user.username) {
-          authDot.className = 'dot connected';
-          authStatus.textContent = `@${data.user.username}`;
-          loginBtn.style.display = 'none';
-          logoutBtn.style.display = 'inline-block';
-        } else {
-          authDot.className = 'dot';
-          authStatus.textContent = 'Not connected';
-          loginBtn.style.display = 'inline-block';
-          logoutBtn.style.display = 'none';
-        }
-
-        // Running
-        running = data.running;
-        if (running) {
-          statusDot.className = 'status-dot running';
-          statusText.textContent = '● RUNNING';
-          statusText.className = 'status-text running';
-          startBtn.disabled = true;
-          stopBtn.disabled = false;
-        } else {
-          statusDot.className = 'status-dot';
-          statusText.textContent = 'STOPPED';
-          statusText.className = 'status-text stopped';
-          startBtn.disabled = false;
-          stopBtn.disabled = true;
-        }
-
-        countdownDisplay.textContent = running ? data.countdown : '--';
-        elapsedDisplay.textContent = data.elapsed || '00:00:00';
-        cyclesDisplay.textContent = data.cycles || 0;
-        intervalDisplay.textContent = (data.interval || 10) + 's';
-
-        // Media
-        renderMedia(data.media || []);
-
-        // Logs
-        renderLogs(data.logs || []);
-      })
-      .catch(err => console.error('State fetch error:', err));
+  async function loadReasons() {
+    try {
+      const res = await fetch('/report-reasons');
+      if (!res.ok) return;
+      const data = await res.json();
+      const prev = reasonSelect.value;
+      const entries = Object.entries(data);
+      if (!entries.length) return;
+      reasonSelect.innerHTML = '';
+      for (const [key, info] of entries) {
+        const opt = document.createElement('option');
+        opt.value = key;
+        opt.textContent = `${info.label} – ${info.desc}`;
+        reasonSelect.appendChild(opt);
+      }
+      if (data[prev]) reasonSelect.value = prev;
+    } catch (_) {}
   }
 
-  function renderMedia(media) {
+  function renderMedia(items) {
     mediaGrid.innerHTML = '';
-    if (!media || media.length === 0) {
-      mediaGrid.innerHTML = '<div style="grid-column:1/-1; text-align:center; color:#00ffc866;">No media – start polling.</div>';
+    if (!items || !items.length) {
+      mediaGrid.innerHTML = '<div class="meta" style="grid-column:1/-1; text-align:center;">No media loaded yet.</div>';
       return;
     }
-    media.forEach(item => {
-      const div = document.createElement('div');
-      div.className = 'media-item';
-      const imgSrc = item.media_url || '';
-      const caption = item.caption || 'No caption';
-      const permalink = item.permalink || '#';
-      div.innerHTML = `
-        <img src="${imgSrc}" alt="Media" onerror="this.style.display='none'">
-        <div class="caption">${caption.substring(0,20)}${caption.length>20?'…':''}</div>
-        <a href="${permalink}" target="_blank" class="report-link">View on Instagram</a>
-      `;
-      mediaGrid.appendChild(div);
+    items.forEach(item => {
+      const card = document.createElement('div');
+      card.className = 'media-card';
+      if (item.media_url) {
+        const img = document.createElement('img');
+        img.src = item.media_url;
+        img.alt = 'Media';
+        img.onerror = () => { img.style.display = 'none'; };
+        card.appendChild(img);
+      }
+      const cap = document.createElement('div');
+      cap.className = 'cap';
+      cap.textContent = item.caption || 'No caption';
+      card.appendChild(cap);
+
+      if (item.permalink) {
+        const a = document.createElement('a');
+        a.href = item.permalink;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.className = 'btn-small';
+        a.style.marginTop = '5px';
+        a.textContent = 'View';
+        card.appendChild(a);
+      }
+      mediaGrid.appendChild(card);
     });
   }
 
   function renderLogs(logs) {
     logBox.innerHTML = '';
-    if (!logs || logs.length === 0) {
-      logBox.innerHTML = '<div class="log-entry"><span class="time">[init]</span> No activity.</div>';
+    if (!logs || !logs.length) {
+      logBox.innerHTML = '<div class="log-entry"><span class="log-time">[init]</span> No logs.</div>';
       return;
     }
     logs.forEach(entry => {
       const div = document.createElement('div');
       div.className = 'log-entry';
-      div.innerHTML = `<span class="time">[${entry.time}]</span> ${entry.msg}`;
+      const span = document.createElement('span');
+      span.className = 'log-time';
+      span.textContent = `[${entry.time}]`;
+      div.append(span, document.createTextNode(entry.msg));
       logBox.appendChild(div);
     });
   }
 
-  // ---------- Actions ----------
-  function startPolling() {
-    const interval = parseInt(intervalInput.value, 10);
-    if (isNaN(interval) || interval < 1) {
-      alert('Interval must be at least 1 second.');
+  async function fetchState() {
+    try {
+      const res = await fetch('/state');
+      const data = await res.json();
+
+      const mode = data.mode || 'cookie';
+      modeBadge.textContent = `[mode: ${mode}]`;
+      if (!modeDirty) authMode.value = mode;
+
+      const c = data.cookie || {};
+      if (c.ready) {
+        cookieMeta.textContent = `${c.label || 'ID'} • uid: ${c.user_id || 'n/a'} • ${c.updated_at || ''}`;
+        if (!cookieLabel.value && c.label) cookieLabel.value = c.label;
+        if (!cookieUserId.value && c.user_id) cookieUserId.value = c.user_id;
+      } else {
+        cookieMeta.textContent = 'No cookie saved';
+      }
+
+      const authed = Boolean(data.authenticated);
+      authDot.className = authed ? 'dot on' : 'dot';
+      authStatus.textContent = mode === 'cookie'
+        ? (c.ready ? `Cookie Ready (${c.user_id || 'ID'})` : 'Cookie missing')
+        : (authed ? 'OAuth connected' : 'OAuth not connected');
+
+      logoutBtn.style.display = mode === 'oauth' && authed ? 'inline-block' : 'none';
+
+      const t = data.target || {};
+      if (!targetDirty) {
+        if (t.raw) targetInput.value = t.raw;
+        if (t.reason) reasonSelect.value = t.reason;
+        if (t.notes) targetNotes.value = t.notes;
+      }
+
+      const running = Boolean(data.running);
+      runDot.className = running ? 'dot on' : 'dot';
+      runText.textContent = running ? 'RUNNING' : 'STOPPED';
+      startBtn.disabled = running;
+      stopBtn.disabled = !running;
+
+      countdownVal.textContent = running ? data.countdown : '--';
+      elapsedVal.textContent = data.elapsed || '00:00:00';
+      cyclesVal.textContent = data.cycles || 0;
+      queueVal.textContent = data.report_queue_count || 0;
+
+      renderMedia(data.media || []);
+      renderLogs(data.logs || []);
+    } catch (err) {
+      console.error('State error:', err);
+    }
+  }
+
+  async function saveCookie() {
+    const raw = rawCookie.value.trim();
+    if (!raw) {
+      alert('Cookie string enter karein (sessionid zaroori hai).');
       return;
     }
-    fetch('/start', {
+    const res = await fetch('/cookie', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ interval })
-    })
-      .then(res => res.json())
-      .then(() => fetchState())
-      .catch(err => console.error('Start error:', err));
+      body: JSON.stringify({
+        label: cookieLabel.value.trim() || 'Instagram ID',
+        user_id: cookieUserId.value.trim(),
+        raw_cookie: raw
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      alert(data.error || 'Cookie save failed');
+      return;
+    }
+    rawCookie.value = '';
+    modeDirty = false;
+    fetchState();
   }
 
-  function stopPolling() {
-    fetch('/stop', { method: 'POST' })
-      .then(res => res.json())
-      .then(() => fetchState())
-      .catch(err => console.error('Stop error:', err));
+  async function clearCookie() {
+    await fetch('/cookie', { method: 'DELETE' });
+    cookieUserId.value = '';
+    rawCookie.value = '';
+    modeDirty = false;
+    fetchState();
   }
 
-  function login() {
-    window.location.href = '/login';
+  async function startPolling() {
+    const target = targetInput.value.trim();
+    if (!target) {
+      alert('Pehle target Instagram user ID ya link dalein.');
+      return;
+    }
+    const payload = {
+      interval: Math.max(2, parseInt(intervalInput.value, 10) || 10),
+      target,
+      reason: reasonSelect.value,
+      notes: targetNotes.value.trim()
+    };
+    if (rawCookie.value.trim()) {
+      payload.raw_cookie = rawCookie.value.trim();
+      payload.label = cookieLabel.value.trim() || 'Instagram ID';
+      payload.cookie_user_id = cookieUserId.value.trim();
+    }
+    const res = await fetch('/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      alert(data.error || 'Start failed');
+      return;
+    }
+    rawCookie.value = '';
+    modeDirty = false;
+    targetDirty = false;
+    fetchState();
   }
 
-  function logout() {
-    window.location.href = '/logout';
+  async function stopPolling() {
+    await fetch('/stop', { method: 'POST' });
+    fetchState();
   }
 
-  // ---------- Polling ----------
-  setInterval(fetchState, 1000);
+  authMode.addEventListener('change', async () => {
+    modeDirty = true;
+    if (authMode.value === 'oauth') {
+      await fetch('/logout');
+    }
+    fetchState();
+  });
 
-  // ---------- Event listeners ----------
+  targetInput.addEventListener('input', () => { targetDirty = true; });
+  reasonSelect.addEventListener('change', () => { targetDirty = true; });
+  targetNotes.addEventListener('input', () => { targetDirty = true; });
+
+  saveCookieBtn.addEventListener('click', saveCookie);
+  clearCookieBtn.addEventListener('click', clearCookie);
   startBtn.addEventListener('click', startPolling);
   stopBtn.addEventListener('click', stopPolling);
-  loginBtn.addEventListener('click', login);
-  logoutBtn.addEventListener('click', logout);
+  loginBtn.addEventListener('click', () => { window.location.href = '/login'; });
+  logoutBtn.addEventListener('click', () => { window.location.href = '/logout'; });
 
-  // Initial load
+  loadReasons();
   fetchState();
+  setInterval(fetchState, 1000);
 })();
 </script>
 </body>
