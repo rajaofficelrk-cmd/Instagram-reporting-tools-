@@ -1,600 +1,616 @@
-import csv
-import io
-import json
-import os
-import re
-import threading
-import time
-from datetime import datetime
-from pathlib import Path
-from urllib.parse import unquote, urlparse
-
-import requests
-from dotenv import load_dotenv
-from flask import Flask, Response, jsonify, redirect, render_template, request, session
-
-load_dotenv()
-
-app = Flask(__name__)
-app.secret_key = os.getenv("FLASK_SECRET_KEY") or os.urandom(24)
-
-# ---------- OAuth Config ----------
-APP_ID = os.getenv("INSTAGRAM_APP_ID")
-APP_SECRET = os.getenv("INSTAGRAM_APP_SECRET")
-REDIRECT_URI = os.getenv("INSTAGRAM_REDIRECT_URI")
-AUTH_URL = "https://api.instagram.com/oauth/authorize"
-TOKEN_URL = "https://api.instagram.com/oauth/access_token"
-GRAPH_URL = "https://graph.instagram.com"
-
-# ---------- Persistence Paths (Render-safe default in /tmp if not set) ----------
-DEFAULT_DIR = Path("/tmp") if Path("/tmp").exists() else Path(".")
-COOKIE_FILE = Path(os.getenv("IG_COOKIE_FILE", str(DEFAULT_DIR / "ig_cookie.json")))
-QUEUE_FILE = Path(os.getenv("IG_REPORT_QUEUE_FILE", str(DEFAULT_DIR / "report_queue.json")))
-
-# ---------- Report Reasons (Review / Queue Audit Only) ----------
-REPORT_REASONS = {
-    "spam": {"code": 1, "label": "Spam", "desc": "Baar-baar spam karna"},
-    "scam": {"code": 2, "label": "Scam or Fraud", "desc": "Fraud ya dhokha"},
-    "bullying": {"code": 3, "label": "Bullying or Harassment", "desc": "Pareshan karna"},
-    "hate_speech": {"code": 4, "label": "Hate Speech or Symbols", "desc": "Nafrat bhari baatein"},
-    "violence": {"code": 5, "label": "Violence or Dangerous Organizations", "desc": "Hinsa ko badhava dena"},
-    "false_info": {"code": 6, "label": "False Information", "desc": "Galat jaankari"},
-    "impersonation": {"code": 7, "label": "Pretending to Be Someone", "desc": "Fake identity / impersonation"},
-    "ip_violation": {"code": 8, "label": "Intellectual Property", "desc": "Copyright ya trademark violation"},
-    "nudity": {"code": 9, "label": "Nudity or Sexual Activity", "desc": "Niyamon ke khilaf sexual content"},
-    "self_harm": {"code": 10, "label": "Suicide or Self-Injury", "desc": "Self-harm related content"},
-    "illegal_goods": {"code": 11, "label": "Sale of Illegal or Regulated Goods", "desc": "Illegal products ki selling"},
-    "something_else": {"code": 12, "label": "Something Else", "desc": "Koi doosri genuine violation"},
-}
-
-state = {
-    "running": False,
-    "interval": 10,
-    "countdown": 10,
-    "elapsed": 0,
-    "cycles": 0,
-    "mode": "cookie",  # "oauth" | "cookie"
-    "oauth_token": None,
-    "oauth_user_id": None,
-    "cookie_data": {
-        "label": "Instagram ID",
-        "raw": "",
-        "jar": {},
-        "user_id": "",
-        "updated_at": None,
-    },
-    "target": {
-        "raw": "",
-        "username": "",
-        "user_id": "",
-        "reason": "spam",
-        "notes": "",
-    },
-    "media": [],
-    "logs": [],
-}
-state_lock = threading.RLock()
-report_queue = []
-
-
-def add_log(msg: str):
-    now = datetime.now().strftime("%H:%M:%S")
-    with state_lock:
-        state["logs"].insert(0, {"time": now, "msg": msg})
-        if len(state["logs"]) > 100:
-            state["logs"].pop()
-
-
-def parse_cookie_string(raw_cookie: str) -> dict:
-    jar = {}
-    for part in raw_cookie.split(";"):
-        part = part.strip()
-        if not part or "=" not in part:
-            continue
-        k, v = part.split("=", 1)
-        jar[k.strip()] = unquote(v.strip())
-    return jar
-
-
-def parse_target_input(raw_target: str) -> dict:
-    raw = (raw_target or "").strip()
-    user_id = ""
-    username = ""
-
-    if raw.isdigit():
-        user_id = raw
-    elif raw:
-        if "://" in raw:
-            path = urlparse(raw).path.strip("/")
-            parts = [p for p in path.split("/") if p]
-            if parts and parts[0] not in ("p", "reel", "reels", "tv", "stories"):
-                username = parts[0].lstrip("@")
-        else:
-            cleaned = raw.lstrip("@").strip("/")
-            if cleaned.isdigit():
-                user_id = cleaned
-            else:
-                username = re.sub(r"[^A-Za-z0-9._]", "", cleaned)
-
-    return {"raw": raw, "username": username, "user_id": user_id}
-
-
-def save_cookie_to_disk():
-    with state_lock:
-        COOKIE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        COOKIE_FILE.write_text(json.dumps(state["cookie_data"], indent=2), encoding="utf-8")
-
-
-def load_cookie_from_disk():
-    if not COOKIE_FILE.exists():
-        return
-    try:
-        saved = json.loads(COOKIE_FILE.read_text(encoding="utf-8"))
-        if isinstance(saved, dict):
-            raw = saved.get("raw", "")
-            jar = saved.get("jar") or parse_cookie_string(raw)
-            with state_lock:
-                state["cookie_data"].update({
-                    "label": saved.get("label") or "Instagram ID",
-                    "raw": raw,
-                    "jar": jar,
-                    "user_id": saved.get("user_id") or jar.get("ds_user_id", ""),
-                    "updated_at": saved.get("updated_at"),
-                })
-    except Exception as e:
-        add_log(f"Failed to load cookie file: {e}")
-
-
-def save_queue_to_disk():
-    with state_lock:
-        QUEUE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        QUEUE_FILE.write_text(json.dumps(report_queue, indent=2), encoding="utf-8")
-
-
-def load_queue_from_disk():
-    if not QUEUE_FILE.exists():
-        return
-    try:
-        items = json.loads(QUEUE_FILE.read_text(encoding="utf-8"))
-        if isinstance(items, list):
-            with state_lock:
-                report_queue.clear()
-                report_queue.extend(items)
-    except Exception as e:
-        add_log(f"Failed to load report queue: {e}")
-
-
-load_cookie_from_disk()
-load_queue_from_disk()
-
-
-def fetch_media_oauth(access_token: str):
-    url = f"{GRAPH_URL}/me/media"
-    params = {
-        "fields": "id,caption,media_type,media_url,permalink,timestamp",
-        "access_token": access_token,
-        "limit": 20,
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes">
+  <title>Raja Legend – Moderation</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #0a0a0a;
+      color: #00ffc8;
+      font-family: 'Courier New', monospace;
+      min-height: 100vh;
+      padding: 16px;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
     }
-    resp = requests.get(url, params=params, timeout=10)
-    resp.raise_for_status()
-    return resp.json().get("data", [])
-
-
-def fetch_media_with_cookie(cookie_jar: dict, fallback_uid: str, target_uid: str):
-    if not cookie_jar.get("sessionid"):
-        raise ValueError("Cookie me 'sessionid' missing hai.")
-
-    uid = target_uid or fallback_uid or cookie_jar.get("ds_user_id")
-    if not uid:
-        raise ValueError("Target User ID ya ds_user_id missing hai.")
-
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-        ),
-        "X-IG-App-ID": "936619743392459",
-        "X-Requested-With": "XMLHttpRequest",
-        "Referer": "https://www.instagram.com/",
+    .container {
+      max-width: 740px;
+      width: 100%;
+      background: #111;
+      border: 2px solid #00ffc8;
+      border-radius: 12px;
+      padding: 24px 20px;
+      box-shadow: 0 0 30px rgba(0, 255, 200, 0.15);
     }
-    if cookie_jar.get("csrftoken"):
-        headers["X-CSRFToken"] = cookie_jar["csrftoken"]
-
-    url = f"https://www.instagram.com/api/v1/feed/user/{uid}/"
-    resp = requests.get(url, headers=headers, cookies=cookie_jar, timeout=10)
-    resp.raise_for_status()
-    items = (resp.json().get("items") or [])[:20]
-    return [
-        {
-            "id": item.get("id") or item.get("pk"),
-            "caption": (item.get("caption") or {}).get("text", ""),
-            "media_type": item.get("media_type"),
-            "media_url": ((item.get("image_versions2") or {}).get("candidates", [{}])[0].get("url")),
-            "permalink": f"https://www.instagram.com/p/{item.get('code')}/" if item.get("code") else "",
-            "timestamp": item.get("taken_at"),
-        }
-        for item in items
-    ]
-
-
-def record_target_audit_entry(cycle_num: int):
-    with state_lock:
-        target = dict(state["target"])
-        cookie_ready = bool((state["cookie_data"].get("jar") or {}).get("sessionid"))
-        cookie_uid = state["cookie_data"].get("user_id", "")
-        reason_key = target.get("reason") if target.get("reason") in REPORT_REASONS else "something_else"
-        target_label = target.get("raw") or target.get("user_id") or target.get("username")
-        if not target_label:
-            return None
-
-        entry = {
-            "id": len(report_queue) + 1,
-            "target_url": target_label,
-            "target_username": target.get("username", ""),
-            "target_user_id": target.get("user_id", ""),
-            "reason": reason_key,
-            "reason_label": REPORT_REASONS[reason_key]["label"],
-            "cookie_ready": cookie_ready,
-            "actor_user_id": cookie_uid,
-            "notes": target.get("notes", ""),
-            "cycle": cycle_num,
-            "status": "queued_for_manual_review",
-            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        }
-        report_queue.append(entry)
-
-    save_queue_to_disk()
-    return entry
-
-
-def background_ticker():
-    while True:
-        time.sleep(1)
-        should_run = False
-        cycle_num = 0
-
-        with state_lock:
-            if state["running"]:
-                state["elapsed"] += 1
-                state["countdown"] -= 1
-                if state["countdown"] <= 0:
-                    state["cycles"] += 1
-                    cycle_num = state["cycles"]
-                    state["countdown"] = state["interval"]
-                    should_run = True
-
-        if should_run:
-            entry = record_target_audit_entry(cycle_num)
-            if entry:
-                add_log(f"Audit queued ({entry['reason']}) for {entry['target_url']} [cycle #{cycle_num}]")
-
-            try:
-                with state_lock:
-                    mode = state["mode"]
-                    oauth_token = state["oauth_token"]
-                    jar = dict(state["cookie_data"].get("jar") or {})
-                    cookie_uid = state["cookie_data"].get("user_id", "")
-                    target_uid = state["target"].get("user_id", "")
-
-                if mode == "cookie":
-                    media = fetch_media_with_cookie(jar, cookie_uid, target_uid)
-                elif oauth_token:
-                    media = fetch_media_oauth(oauth_token)
-                else:
-                    media = None
-
-                if media is not None:
-                    with state_lock:
-                        state["media"] = media
-                    add_log(f"Fetched {len(media)} items (cycle #{cycle_num})")
-            except Exception as e:
-                add_log(f"Fetch error: {e}")
-
-
-thread = threading.Thread(target=background_ticker, daemon=True)
-thread.start()
-
-
-@app.route("/")
-def index():
-    return render_template("index.html")
-
-
-@app.route("/login")
-def login():
-    params = {
-        "client_id": APP_ID,
-        "redirect_uri": REDIRECT_URI,
-        "scope": "user_profile,user_media",
-        "response_type": "code",
+    .header {
+      text-align: center;
+      font-size: 1.05rem;
+      font-weight: bold;
+      letter-spacing: 1px;
+      word-break: break-word;
+      color: #00ffc8;
+      border-bottom: 1px solid #00ffc844;
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+      line-height: 1.5;
     }
-    return redirect(f"{AUTH_URL}?{requests.compat.urlencode(params)}")
+    .card {
+      background: #0d0d0d;
+      border: 1px solid #00ffc844;
+      border-radius: 8px;
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+    .card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .status-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 0.88rem;
+    }
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #ff4466;
+      display: inline-block;
+    }
+    .dot.on {
+      background: #00ffc8;
+      box-shadow: 0 0 12px #00ffc8;
+    }
+    .meta {
+      font-size: 0.76rem;
+      color: #00ffc8aa;
+    }
+    label {
+      display: block;
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 1.2px;
+      color: #00ffc8aa;
+      margin-bottom: 5px;
+    }
+    .field { margin-bottom: 12px; }
+    .row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    input, select, textarea {
+      width: 100%;
+      padding: 10px 12px;
+      background: #181818;
+      border: 1px solid #00ffc866;
+      border-radius: 8px;
+      color: #00ffc8;
+      font-family: 'Courier New', monospace;
+      font-size: 0.9rem;
+      outline: none;
+    }
+    textarea {
+      min-height: 68px;
+      resize: vertical;
+    }
+    input:focus, select:focus, textarea:focus {
+      border-color: #00ffc8;
+      background: #000;
+    }
+    .btn-small {
+      padding: 7px 12px;
+      border: 1px solid #00ffc8;
+      border-radius: 8px;
+      background: transparent;
+      color: #00ffc8;
+      font-family: 'Courier New', monospace;
+      font-size: 0.74rem;
+      text-transform: uppercase;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-block;
+    }
+    .btn-small:hover { background: #00ffc822; }
+    .btn-small.danger { border-color: #ff4466; color: #ff4466; }
+    .btn-small.danger:hover { background: #ff446622; }
+    .btn-small.warn { border-color: #ffaa00; color: #ffaa00; }
+    .btn-small.warn:hover { background: #ffaa0022; }
+    .btn-group {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin: 12px 0;
+    }
+    .btn {
+      flex: 1;
+      min-width: 120px;
+      padding: 13px 10px;
+      border: 2px solid #00ffc8;
+      border-radius: 8px;
+      background: #00ffc822;
+      color: #00ffc8;
+      font-family: 'Courier New', monospace;
+      font-weight: bold;
+      font-size: 0.95rem;
+      text-transform: uppercase;
+      letter-spacing: 1.5px;
+      cursor: pointer;
+    }
+    .btn:hover { background: #00ffc83b; }
+    .btn-stop {
+      border-color: #ff4466;
+      color: #ff4466;
+      background: transparent;
+    }
+    .btn-stop:hover { background: #ff446622; }
+    .btn:disabled { opacity: 0.4; pointer-events: none; }
 
+    .monitor {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px 16px;
+      background: #0d0d0d;
+      border: 1px solid #00ffc844;
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-bottom: 14px;
+      font-size: 0.88rem;
+    }
+    .monitor .full {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      border-bottom: 1px solid #00ffc833;
+      padding-bottom: 6px;
+    }
+    .monitor .stat {
+      display: flex;
+      justify-content: space-between;
+    }
+    .media-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(135px, 1fr));
+      gap: 10px;
+      max-height: 240px;
+      overflow-y: auto;
+      margin-top: 6px;
+    }
+    .media-card {
+      background: #171717;
+      border: 1px solid #00ffc83d;
+      border-radius: 8px;
+      padding: 6px;
+      font-size: 0.72rem;
+      text-align: center;
+    }
+    .media-card img {
+      width: 100%;
+      aspect-ratio: 1;
+      object-fit: cover;
+      border-radius: 4px;
+      background: #000;
+    }
+    .media-card .cap {
+      margin-top: 4px;
+      color: #00ffc8bb;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .log-box {
+      background: #080808;
+      border: 1px solid #00ffc833;
+      border-radius: 8px;
+      padding: 10px 12px;
+      max-height: 165px;
+      overflow-y: auto;
+      font-size: 0.82rem;
+      line-height: 1.5;
+    }
+    .log-entry {
+      border-bottom: 1px solid #00ffc812;
+      padding: 2px 0;
+    }
+    .log-time { color: #00ffc877; margin-right: 8px; }
+    @media (max-width: 540px) {
+      .row-2, .monitor { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    ◄⸻̅͟ˣ͠𓆩𝐑꯭꘍꯭֟፝͡᪂꘍꯭ 𝐋꯭𖾝ԍ𖾝꯭֟፝͡᎔꯭𑀘𓆪꯭ˣ͢
+  </div>
 
-@app.route("/oauth/callback")
-def oauth_callback():
-    code = request.args.get("code")
-    if not code:
-        return "Missing code", 400
-    resp = requests.post(
-        TOKEN_URL,
-        data={
-            "client_id": APP_ID,
-            "client_secret": APP_SECRET,
-            "grant_type": "authorization_code",
-            "redirect_uri": REDIRECT_URI,
-            "code": code,
-        },
-        timeout=15,
-    )
-    if resp.status_code != 200:
-        return f"Token exchange failed: {resp.text}", 400
-    token_data = resp.json()
-    session["access_token"] = token_data["access_token"]
-    session["user_id"] = token_data["user_id"]
-    with state_lock:
-        state["oauth_token"] = token_data["access_token"]
-        state["oauth_user_id"] = token_data["user_id"]
-        state["mode"] = "oauth"
-    add_log(f"Logged in with user ID: {token_data['user_id']}")
-    return redirect("/")
+  <!-- AUTH / MODE -->
+  <div class="card">
+    <div class="card-top">
+      <div class="status-row">
+        <span class="dot" id="authDot"></span>
+        <span id="authStatus">Not connected</span>
+        <span class="meta" id="modeBadge">[mode: cookie]</span>
+      </div>
+      <div>
+        <button class="btn-small" id="loginBtn" type="button">🔑 OAuth Login</button>
+        <button class="btn-small danger" id="logoutBtn" type="button" style="display:none;">Logout</button>
+      </div>
+    </div>
+    <div class="row-2">
+      <div class="field" style="margin:0;">
+        <label for="authMode">Mode</label>
+        <select id="authMode">
+          <option value="cookie">Single ID Cookie</option>
+          <option value="oauth">OAuth (Graph API)</option>
+        </select>
+      </div>
+      <div class="field" style="margin:0;">
+        <label for="interval">Interval (seconds)</label>
+        <input type="number" id="interval" value="10" min="2" step="1">
+      </div>
+    </div>
+  </div>
 
+  <!-- STEP 1: SINGLE ID COOKIE -->
+  <div class="card">
+    <div class="card-top">
+      <label style="margin:0;">1. Single ID Cookie</label>
+      <span class="meta" id="cookieMeta">No cookie saved</span>
+    </div>
+    <div class="row-2">
+      <div class="field">
+        <label for="cookieLabel">Label</label>
+        <input type="text" id="cookieLabel" placeholder="Instagram ID">
+      </div>
+      <div class="field">
+        <label for="cookieUserId">Cookie User ID (ds_user_id)</label>
+        <input type="text" id="cookieUserId" placeholder="Optional if inside cookie">
+      </div>
+    </div>
+    <div class="field">
+      <label for="rawCookie">Cookie String (sessionid, csrftoken, ds_user_id)</label>
+      <textarea id="rawCookie" placeholder="sessionid=...; csrftoken=...; ds_user_id=..."></textarea>
+    </div>
+    <div class="btn-group" style="margin:0;">
+      <button class="btn-small" id="saveCookieBtn" type="button">💾 Save Cookie</button>
+      <button class="btn-small danger" id="clearCookieBtn" type="button">🗑 Clear Cookie</button>
+    </div>
+  </div>
 
-@app.route("/logout")
-def logout():
-    session.clear()
-    with state_lock:
-        state["oauth_token"] = None
-        state["oauth_user_id"] = None
-    add_log("Logged out")
-    return redirect("/")
+  <!-- STEP 2: TARGET USER ID / LINK & REASON -->
+  <div class="card">
+    <div class="card-top">
+      <label style="margin:0;">2. Target Instagram User ID / Link &amp; Reason</label>
+      <a class="btn-small warn" href="/report-queue/export.csv">⬇ Export Queue CSV</a>
+    </div>
+    <div class="row-2">
+      <div class="field">
+        <label for="targetInput">Target User ID / Profile Link</label>
+        <input type="text" id="targetInput" placeholder="https://www.instagram.com/username/ or ID">
+      </div>
+      <div class="field">
+        <label for="reasonSelect">Violation Reason (Audit Queue)</label>
+        <select id="reasonSelect">
+          <option value="spam">Spam – Baar-baar spam karna</option>
+          <option value="scam">Scam or Fraud – Fraud ya dhokha</option>
+          <option value="bullying">Bullying or Harassment – Pareshan karna</option>
+          <option value="hate_speech">Hate Speech or Symbols – Nafrat bhari baatein</option>
+          <option value="violence">Violence or Dangerous Organizations – Hinsa ko badhava dena</option>
+          <option value="false_info">False Information – Galat jaankari</option>
+          <option value="impersonation">Pretending to Be Someone – Fake identity / impersonation</option>
+          <option value="ip_violation">Intellectual Property – Copyright ya trademark violation</option>
+          <option value="nudity">Nudity or Sexual Activity – Niyamon ke khilaf sexual content</option>
+          <option value="self_harm">Suicide or Self-Injury – Self-harm related content</option>
+          <option value="illegal_goods">Sale of Illegal or Regulated Goods – Illegal products ki selling</option>
+          <option value="something_else">Something Else – Koi doosri genuine violation</option>
+        </select>
+      </div>
+    </div>
+    <div class="field" style="margin:0;">
+      <label for="targetNotes">Notes (optional)</label>
+      <input type="text" id="targetNotes" placeholder="Short review note">
+    </div>
+  </div>
 
+  <!-- STEP 3: START / STOP -->
+  <div class="btn-group">
+    <button class="btn" id="startBtn" type="button">▶ Start</button>
+    <button class="btn btn-stop" id="stopBtn" type="button" disabled>⏹ Stop</button>
+  </div>
 
-@app.route("/cookie", methods=["GET", "POST", "DELETE"])
-def cookie_route():
-    if request.method == "GET":
-        with state_lock:
-            info = state["cookie_data"]
-            jar = info.get("jar") or {}
-            return jsonify({
-                "mode": state["mode"],
-                "label": info["label"],
-                "user_id": info.get("user_id") or jar.get("ds_user_id", ""),
-                "has_sessionid": bool(jar.get("sessionid")),
-                "updated_at": info.get("updated_at"),
-            })
+  <!-- LIVE MONITOR -->
+  <div class="monitor">
+    <div class="full">
+      <span class="dot" id="runDot"></span>
+      <strong id="runText">STOPPED</strong>
+    </div>
+    <div class="stat"><span class="meta">Next fetch</span><strong id="countdownVal">--</strong></div>
+    <div class="stat"><span class="meta">Elapsed</span><strong id="elapsedVal">00:00:00</strong></div>
+    <div class="stat"><span class="meta">Cycles</span><strong id="cyclesVal">0</strong></div>
+    <div class="stat"><span class="meta">Queued</span><strong id="queueVal">0</strong></div>
+  </div>
 
-    if request.method == "DELETE":
-        with state_lock:
-            state["cookie_data"] = {"label": "Instagram ID", "raw": "", "jar": {}, "user_id": "", "updated_at": None}
-        save_cookie_to_disk()
-        add_log("Cleared Instagram cookie")
-        return jsonify({"status": "deleted"})
+  <!-- MEDIA -->
+  <div class="card">
+    <label>Recent Media</label>
+    <div class="media-grid" id="mediaGrid">
+      <div class="meta" style="grid-column:1/-1; text-align:center;">No media loaded yet.</div>
+    </div>
+  </div>
 
-    payload = request.get_json(silent=True) or {}
-    raw_cookie = (payload.get("raw_cookie") or "").strip()
-    jar = parse_cookie_string(raw_cookie) if raw_cookie else {}
-    if not jar.get("sessionid"):
-        return jsonify({"error": "sessionid cookie is required"}), 400
+  <!-- LOGS -->
+  <div class="card" style="margin-bottom:0;">
+    <label>Activity Log</label>
+    <div class="log-box" id="logBox">
+      <div class="log-entry"><span class="log-time">[init]</span> Ready.</div>
+    </div>
+  </div>
+</div>
 
-    user_id = str(payload.get("user_id") or jar.get("ds_user_id") or "").strip()
-    label = (payload.get("label") or "Instagram ID").strip()
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+<script>
+(function() {
+  'use strict';
 
-    with state_lock:
-        state["cookie_data"] = {
-            "label": label,
-            "raw": raw_cookie,
-            "jar": jar,
-            "user_id": user_id,
-            "updated_at": now_str,
-        }
-        state["mode"] = "cookie"
+  const authDot = document.getElementById('authDot');
+  const authStatus = document.getElementById('authStatus');
+  const modeBadge = document.getElementById('modeBadge');
+  const authMode = document.getElementById('authMode');
+  const intervalInput = document.getElementById('interval');
+  const loginBtn = document.getElementById('loginBtn');
+  const logoutBtn = document.getElementById('logoutBtn');
 
-    save_cookie_to_disk()
-    add_log(f"Saved single ID cookie ({label}, uid={user_id or 'unknown'})")
-    return jsonify({"status": "saved", "user_id": user_id})
+  const cookieMeta = document.getElementById('cookieMeta');
+  const cookieLabel = document.getElementById('cookieLabel');
+  const cookieUserId = document.getElementById('cookieUserId');
+  const rawCookie = document.getElementById('rawCookie');
+  const saveCookieBtn = document.getElementById('saveCookieBtn');
+  const clearCookieBtn = document.getElementById('clearCookieBtn');
 
+  const targetInput = document.getElementById('targetInput');
+  const reasonSelect = document.getElementById('reasonSelect');
+  const targetNotes = document.getElementById('targetNotes');
 
-@app.route("/target", methods=["GET", "POST"])
-def target_route():
-    if request.method == "GET":
-        with state_lock:
-            return jsonify(state["target"])
+  const startBtn = document.getElementById('startBtn');
+  const stopBtn = document.getElementById('stopBtn');
+  const runDot = document.getElementById('runDot');
+  const runText = document.getElementById('runText');
+  const countdownVal = document.getElementById('countdownVal');
+  const elapsedVal = document.getElementById('elapsedVal');
+  const cyclesVal = document.getElementById('cyclesVal');
+  const queueVal = document.getElementById('queueVal');
+  const mediaGrid = document.getElementById('mediaGrid');
+  const logBox = document.getElementById('logBox');
 
-    payload = request.get_json(silent=True) or {}
-    raw_target = (payload.get("target") or payload.get("target_url") or "").strip()
-    reason = (payload.get("reason") or "spam").strip().lower()
-    notes = (payload.get("notes") or "").strip()
+  let modeDirty = false;
+  let targetDirty = false;
 
-    if not raw_target:
-        return jsonify({"error": "Instagram user ID ya link required hai"}), 400
-    if reason not in REPORT_REASONS:
-        return jsonify({"error": "Invalid reason", "allowed": list(REPORT_REASONS.keys())}), 400
+  async function loadReasons() {
+    try {
+      const res = await fetch('/report-reasons');
+      if (!res.ok) return;
+      const data = await res.json();
+      const prev = reasonSelect.value;
+      const entries = Object.entries(data);
+      if (!entries.length) return;
+      reasonSelect.innerHTML = '';
+      for (const [key, info] of entries) {
+        const opt = document.createElement('option');
+        opt.value = key;
+        opt.textContent = `${info.label} – ${info.desc}`;
+        reasonSelect.appendChild(opt);
+      }
+      if (data[prev]) reasonSelect.value = prev;
+    } catch (_) {}
+  }
 
-    parsed = parse_target_input(raw_target)
-    with state_lock:
-        state["target"] = {
-            "raw": parsed["raw"],
-            "username": parsed["username"],
-            "user_id": parsed["user_id"],
-            "reason": reason,
-            "notes": notes,
-        }
+  function renderMedia(items) {
+    mediaGrid.innerHTML = '';
+    if (!items || !items.length) {
+      mediaGrid.innerHTML = '<div class="meta" style="grid-column:1/-1; text-align:center;">No media loaded yet.</div>';
+      return;
+    }
+    items.forEach(item => {
+      const card = document.createElement('div');
+      card.className = 'media-card';
+      if (item.media_url) {
+        const img = document.createElement('img');
+        img.src = item.media_url;
+        img.alt = 'Media';
+        img.onerror = () => { img.style.display = 'none'; };
+        card.appendChild(img);
+      }
+      const cap = document.createElement('div');
+      cap.className = 'cap';
+      cap.textContent = item.caption || 'No caption';
+      card.appendChild(cap);
 
-    add_log(f"Target set: {raw_target} (reason={reason})")
-    return jsonify({"status": "saved", "target": state["target"]})
+      if (item.permalink) {
+        const a = document.createElement('a');
+        a.href = item.permalink;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.className = 'btn-small';
+        a.style.marginTop = '5px';
+        a.textContent = 'View';
+        card.appendChild(a);
+      }
+      mediaGrid.appendChild(card);
+    });
+  }
 
+  function renderLogs(logs) {
+    logBox.innerHTML = '';
+    if (!logs || !logs.length) {
+      logBox.innerHTML = '<div class="log-entry"><span class="log-time">[init]</span> No logs.</div>';
+      return;
+    }
+    logs.forEach(entry => {
+      const div = document.createElement('div');
+      div.className = 'log-entry';
+      const span = document.createElement('span');
+      span.className = 'log-time';
+      span.textContent = `[${entry.time}]`;
+      div.append(span, document.createTextNode(entry.msg));
+      logBox.appendChild(div);
+    });
+  }
 
-@app.route("/report-reasons", methods=["GET"])
-def get_report_reasons():
-    return jsonify(REPORT_REASONS)
+  async function fetchState() {
+    try {
+      const res = await fetch('/state');
+      const data = await res.json();
 
+      const mode = data.mode || 'cookie';
+      modeBadge.textContent = `[mode: ${mode}]`;
+      if (!modeDirty) authMode.value = mode;
 
-@app.route("/report-queue", methods=["GET", "POST"])
-def manage_report_queue():
-    if request.method == "GET":
-        with state_lock:
-            return jsonify({"count": len(report_queue), "items": list(report_queue)})
+      const c = data.cookie || {};
+      if (c.ready) {
+        cookieMeta.textContent = `${c.label || 'ID'} • uid: ${c.user_id || 'n/a'} • ${c.updated_at || ''}`;
+        if (!cookieLabel.value && c.label) cookieLabel.value = c.label;
+        if (!cookieUserId.value && c.user_id) cookieUserId.value = c.user_id;
+      } else {
+        cookieMeta.textContent = 'No cookie saved';
+      }
 
-    payload = request.get_json(silent=True) or {}
-    reason_key = (payload.get("reason") or "spam").strip().lower()
-    target_url = (payload.get("target_url") or "").strip()
-    notes = (payload.get("notes") or "").strip()
+      const authed = Boolean(data.authenticated);
+      authDot.className = authed ? 'dot on' : 'dot';
+      authStatus.textContent = mode === 'cookie'
+        ? (c.ready ? `Cookie Ready (${c.user_id || 'ID'})` : 'Cookie missing')
+        : (authed ? 'OAuth connected' : 'OAuth not connected');
 
-    if reason_key not in REPORT_REASONS:
-        return jsonify({"error": "Invalid reason key", "allowed": list(REPORT_REASONS.keys())}), 400
-    if not target_url:
-        return jsonify({"error": "target_url is required"}), 400
+      logoutBtn.style.display = mode === 'oauth' && authed ? 'inline-block' : 'none';
 
-    with state_lock:
-        cookie_ready = bool((state["cookie_data"].get("jar") or {}).get("sessionid"))
-        cookie_uid = state["cookie_data"].get("user_id", "")
-        entry = {
-            "id": len(report_queue) + 1,
-            "target_url": target_url,
-            "reason": reason_key,
-            "reason_label": REPORT_REASONS[reason_key]["label"],
-            "cookie_ready": cookie_ready,
-            "actor_user_id": cookie_uid,
-            "notes": notes,
-            "cycle": state["cycles"],
-            "status": "queued_for_manual_review",
-            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        }
-        report_queue.append(entry)
+      const t = data.target || {};
+      if (!targetDirty) {
+        if (t.raw) targetInput.value = t.raw;
+        if (t.reason) reasonSelect.value = t.reason;
+        if (t.notes) targetNotes.value = t.notes;
+      }
 
-    save_queue_to_disk()
-    add_log(f"Queued report ({reason_key}) for {target_url}")
-    return jsonify({"status": "queued", "entry": entry}), 201
+      const running = Boolean(data.running);
+      runDot.className = running ? 'dot on' : 'dot';
+      runText.textContent = running ? 'RUNNING' : 'STOPPED';
+      startBtn.disabled = running;
+      stopBtn.disabled = !running;
 
+      countdownVal.textContent = running ? data.countdown : '--';
+      elapsedVal.textContent = data.elapsed || '00:00:00';
+      cyclesVal.textContent = data.cycles || 0;
+      queueVal.textContent = data.report_queue_count || 0;
 
-@app.route("/report-queue/export.csv", methods=["GET"])
-def export_report_queue_csv():
-    with state_lock:
-        rows = list(report_queue)
-    buf = io.StringIO()
-    writer = csv.DictWriter(
-        buf,
-        fieldnames=[
-            "id", "target_url", "target_username", "target_user_id",
-            "reason", "reason_label", "cookie_ready", "actor_user_id",
-            "notes", "cycle", "status", "created_at",
-        ],
-    )
-    writer.writeheader()
-    writer.writerows(rows)
-    return Response(
-        buf.getvalue(),
-        mimetype="text/csv",
-        headers={"Content-Disposition": "attachment; filename=report_queue.csv"},
-    )
+      renderMedia(data.media || []);
+      renderLogs(data.logs || []);
+    } catch (err) {
+      console.error('State error:', err);
+    }
+  }
 
+  async function saveCookie() {
+    const raw = rawCookie.value.trim();
+    if (!raw) {
+      alert('Cookie string enter karein (sessionid zaroori hai).');
+      return;
+    }
+    const res = await fetch('/cookie', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        label: cookieLabel.value.trim() || 'Instagram ID',
+        user_id: cookieUserId.value.trim(),
+        raw_cookie: raw
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      alert(data.error || 'Cookie save failed');
+      return;
+    }
+    rawCookie.value = '';
+    modeDirty = false;
+    fetchState();
+  }
 
-@app.route("/state", methods=["GET"])
-def get_state():
-    with state_lock:
-        elapsed = state["elapsed"]
-        elapsed_str = f"{elapsed // 3600:02d}:{(elapsed % 3600) // 60:02d}:{elapsed % 60:02d}"
-        jar = state["cookie_data"].get("jar") or {}
-        cookie_ready = bool(jar.get("sessionid"))
-        token = session.get("access_token") or state["oauth_token"]
+  async function clearCookie() {
+    await fetch('/cookie', { method: 'DELETE' });
+    cookieUserId.value = '';
+    rawCookie.value = '';
+    modeDirty = false;
+    fetchState();
+  }
 
-        return jsonify({
-            "running": state["running"],
-            "interval": state["interval"],
-            "countdown": state["countdown"],
-            "elapsed": elapsed_str,
-            "cycles": state["cycles"],
-            "mode": state["mode"],
-            "cookie": {
-                "label": state["cookie_data"]["label"],
-                "user_id": state["cookie_data"].get("user_id", ""),
-                "ready": cookie_ready,
-                "updated_at": state["cookie_data"].get("updated_at"),
-            },
-            "target": dict(state["target"]),
-            "report_queue_count": len(report_queue),
-            "media": state["media"],
-            "logs": state["logs"][:50],
-            "authenticated": cookie_ready if state["mode"] == "cookie" else bool(token),
-        })
+  async function startPolling() {
+    const target = targetInput.value.trim();
+    if (!target) {
+      alert('Pehle target Instagram user ID ya link dalein.');
+      return;
+    }
+    const payload = {
+      interval: Math.max(2, parseInt(intervalInput.value, 10) || 10),
+      target,
+      reason: reasonSelect.value,
+      notes: targetNotes.value.trim()
+    };
+    if (rawCookie.value.trim()) {
+      payload.raw_cookie = rawCookie.value.trim();
+      payload.label = cookieLabel.value.trim() || 'Instagram ID';
+      payload.cookie_user_id = cookieUserId.value.trim();
+    }
+    const res = await fetch('/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      alert(data.error || 'Start failed');
+      return;
+    }
+    rawCookie.value = '';
+    modeDirty = false;
+    targetDirty = false;
+    fetchState();
+  }
 
+  async function stopPolling() {
+    await fetch('/stop', { method: 'POST' });
+    fetchState();
+  }
 
-@app.route("/start", methods=["POST"])
-def start():
-    data = request.get_json(silent=True) or {}
-    raw_cookie = (data.get("raw_cookie") or "").strip()
-    raw_target = (data.get("target") or "").strip()
-    reason = (data.get("reason") or "").strip().lower()
+  authMode.addEventListener('change', async () => {
+    modeDirty = true;
+    if (authMode.value === 'oauth') {
+      await fetch('/logout');
+    }
+    fetchState();
+  });
 
-    if raw_cookie:
-        jar = parse_cookie_string(raw_cookie)
-        if not jar.get("sessionid"):
-            return jsonify({"error": "Cookie me sessionid zaroori hai"}), 400
-        with state_lock:
-            state["cookie_data"] = {
-                "label": (data.get("label") or "Instagram ID").strip(),
-                "raw": raw_cookie,
-                "jar": jar,
-                "user_id": str(data.get("cookie_user_id") or jar.get("ds_user_id") or "").strip(),
-                "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            }
-            state["mode"] = "cookie"
-        save_cookie_to_disk()
+  targetInput.addEventListener('input', () => { targetDirty = true; });
+  reasonSelect.addEventListener('change', () => { targetDirty = true; });
+  targetNotes.addEventListener('input', () => { targetDirty = true; });
 
-    if raw_target or reason:
-        with state_lock:
-            current_target = raw_target or state["target"].get("raw", "")
-            current_reason = reason if reason in REPORT_REASONS else state["target"].get("reason", "spam")
-            if not current_target:
-                return jsonify({"error": "Target Instagram user ID ya link zaroori hai"}), 400
-            parsed = parse_target_input(current_target)
-            state["target"] = {
-                "raw": parsed["raw"],
-                "username": parsed["username"],
-                "user_id": parsed["user_id"],
-                "reason": current_reason,
-                "notes": (data.get("notes") or state["target"].get("notes") or "").strip(),
-            }
+  saveCookieBtn.addEventListener('click', saveCookie);
+  clearCookieBtn.addEventListener('click', clearCookie);
+  startBtn.addEventListener('click', startPolling);
+  stopBtn.addEventListener('click', stopPolling);
+  loginBtn.addEventListener('click', () => { window.location.href = '/login'; });
+  logoutBtn.addEventListener('click', () => { window.location.href = '/logout'; });
 
-    with state_lock:
-        cookie_ready = bool((state["cookie_data"].get("jar") or {}).get("sessionid"))
-        target_ready = bool(state["target"].get("raw"))
-        active_mode = state["mode"]
-        oauth_token = session.get("access_token") or state["oauth_token"]
-
-    if active_mode == "cookie" and not cookie_ready:
-        return jsonify({"error": "Pehle single ID cookie dalein"}), 400
-    if active_mode == "oauth" and not oauth_token:
-        return jsonify({"error": "OAuth login missing"}), 401
-    if not target_ready:
-        return jsonify({"error": "Pehle Instagram user ID ya link dalein"}), 400
-
-    try:
-        interval = max(2, int(data.get("interval", 10)))
-    except Exception:
-        interval = 10
-
-    with state_lock:
-        state["running"] = True
-        state["interval"] = interval
-        state["countdown"] = interval
-        state["elapsed"] = 0
-        state["cycles"] = 0
-
-    entry = record_target_audit_entry(0)
-    add_log(f"Started ({active_mode}) for {state['target']['raw']} [reason={state['target']['reason']}]")
-    return jsonify({"status": "started", "queued": entry})
-
-
-@app.route("/stop", methods=["POST"])
-def stop():
-    with state_lock:
-        state["running"] = False
-    add_log("Stopped")
-    return jsonify({"status": "stopped"})
-
-
-if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000)
+  loadReasons();
+  fetchState();
+  setInterval(fetchState, 1000);
+})();
+</script>
+</body>
+</html>
