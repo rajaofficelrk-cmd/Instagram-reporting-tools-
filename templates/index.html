@@ -3,189 +3,175 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Report Queue</title>
+  <title>Live Moderation Dashboard</title>
   <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    body {
-      background: #0a0a0a;
-      color: #00ffc8;
-      font-family: 'Courier New', monospace;
-      padding: 16px;
-      display: flex;
-      justify-content: center;
+    body { background: #0b0f14; color: #e6edf3; font-family: Arial, sans-serif; margin: 0; padding: 18px; }
+    .wrap { max-width: 920px; margin: 0 auto; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .card, .panel { background: #131a22; border: 1px solid #263241; border-radius: 10px; padding: 14px; }
+    .panel { margin-bottom: 14px; }
+    .lbl { font-size: 12px; color: #9fb0c3; text-transform: uppercase; }
+    .val { font-size: 24px; font-weight: bold; margin-top: 6px; color: #2ee6b5; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+    input, select, button {
+      padding: 10px 12px; border-radius: 8px; border: 1px solid #2e3d4f;
+      background: #18222d; color: #e6edf3; font-size: 14px;
     }
-    .box {
-      max-width: 520px;
-      width: 100%;
-      background: #111;
-      border: 2px solid #00ffc8;
-      border-radius: 12px;
-      padding: 18px;
-    }
-    .field { margin-bottom: 12px; }
-    label.lbl {
-      display: block;
-      font-size: 0.78rem;
-      color: #00ffc8aa;
-      margin-bottom: 5px;
-      text-transform: uppercase;
-    }
-    input, textarea {
-      width: 100%;
-      padding: 10px;
-      background: #181818;
-      border: 1px solid #00ffc866;
-      border-radius: 8px;
-      color: #00ffc8;
-      font-family: 'Courier New', monospace;
-    }
-    textarea { min-height: 70px; resize: vertical; }
-    .reasons {
-      display: grid;
-      gap: 6px;
-      background: #0d0d0d;
-      border: 1px solid #00ffc844;
-      border-radius: 8px;
-      padding: 10px;
-      max-height: 220px;
-      overflow-y: auto;
-    }
-    .reasons label {
-      display: flex;
-      gap: 8px;
-      align-items: center;
-      font-size: 0.82rem;
-      cursor: pointer;
-    }
-    .reasons input { width: auto; }
-    .btns { display: flex; gap: 10px; margin: 12px 0; }
-    button {
-      flex: 1;
-      padding: 12px;
-      border-radius: 8px;
-      border: 1px solid #00ffc8;
-      background: #00ffc822;
-      color: #00ffc8;
-      font-family: 'Courier New', monospace;
-      font-weight: bold;
-      cursor: pointer;
-    }
-    button.stop { border-color: #ff4466; color: #ff4466; background: transparent; }
-    button:disabled { opacity: 0.4; }
-    .status, .logs {
-      background: #090909;
-      border: 1px solid #00ffc833;
-      border-radius: 8px;
-      padding: 10px;
-      font-size: 0.8rem;
-      margin-bottom: 10px;
-    }
-    .logs { max-height: 150px; overflow-y: auto; }
+    input[type="text"] { flex: 1; min-width: 240px; }
+    button { cursor: pointer; font-weight: bold; }
+    button.danger { border-color: #8f3b4a; color: #ff9aa8; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 8px; border-bottom: 1px solid #222d3a; text-align: left; }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; }
+    .badge { background: #1c2734; border: 1px solid #2f4156; padding: 5px 10px; border-radius: 999px; font-size: 12px; }
+    .logs { max-height: 160px; overflow-y: auto; font-family: monospace; font-size: 12px; }
   </style>
 </head>
 <body>
-  <div class="box">
-    <div class="status" id="status">STOPPED | 0s | Queued: 0</div>
+  <div class="wrap">
+    <h2>Live Moderation Dashboard</h2>
 
-    <div class="field">
-      <label class="lbl" for="cookie">Cookie</label>
-      <textarea id="cookie" placeholder="sessionid=...; csrftoken=...; ds_user_id=..."></textarea>
+    <div class="cards">
+      <div class="card"><div class="lbl">Status</div><div class="val" id="statusVal">STOPPED</div></div>
+      <div class="card"><div class="lbl">Total Queued</div><div class="val" id="queuedCountVal">0</div></div>
+      <div class="card"><div class="lbl">Cycles</div><div class="val" id="cyclesVal">0</div></div>
+      <div class="card"><div class="lbl">Countdown / Elapsed</div><div class="val" id="timerVal">0.0s / 00:00:00</div></div>
     </div>
 
-    <div class="field">
-      <label class="lbl" for="link">Instagram Link</label>
-      <input id="link" type="text" placeholder="https://www.instagram.com/username/">
-    </div>
-
-    <div class="field">
-      <label class="lbl">Reasons</label>
-      <div class="reasons" id="reasons">
-        <label><input type="checkbox" value="spam" checked> Spam</label>
-        <label><input type="checkbox" value="scam"> Scam or Fraud</label>
-        <label><input type="checkbox" value="bullying"> Harassment</label>
-        <label><input type="checkbox" value="hate_speech"> Hate Speech</label>
-        <label><input type="checkbox" value="violence"> Violence</label>
-        <label><input type="checkbox" value="false_info"> False Information</label>
-        <label><input type="checkbox" value="impersonation"> Impersonation</label>
-        <label><input type="checkbox" value="ip_violation"> Intellectual Property</label>
-        <label><input type="checkbox" value="nudity"> Nudity / Sexual</label>
-        <label><input type="checkbox" value="self_harm"> Self-Harm</label>
-        <label><input type="checkbox" value="illegal_goods"> Illegal Goods</label>
-        <label><input type="checkbox" value="something_else"> Something Else</label>
+    <div class="panel">
+      <div class="row">
+        <a href="/login"><button type="button">OAuth Login</button></a>
+        <a href="/logout"><button type="button" class="danger">Logout</button></a>
+        <input id="intervalInput" type="number" value="10" min="1" max="3600" style="width:100px;">
+        <button id="startBtn" type="button">Start</button>
+        <button id="stopBtn" type="button">Stop</button>
+        <a href="/report-queue/export.csv"><button type="button">Export CSV</button></a>
+        <button id="clearBtn" type="button" class="danger">Clear Queue</button>
       </div>
+
+      <form class="row" id="queueForm" style="margin-bottom:0;">
+        <input id="targetUrl" type="text" placeholder="https://www.instagram.com/..." required>
+        <select id="reasonSelect">
+          <option value="spam">Spam</option>
+          <option value="scam">Scam or Fraud</option>
+          <option value="bullying">Bullying or Harassment</option>
+          <option value="hate_speech">Hate Speech or Symbols</option>
+          <option value="violence">Violence</option>
+          <option value="false_info">False Information</option>
+          <option value="impersonation">Impersonation</option>
+          <option value="ip_violation">Intellectual Property</option>
+          <option value="nudity">Nudity or Sexual Activity</option>
+          <option value="self_harm">Self-Injury Content</option>
+          <option value="illegal_goods">Illegal Goods</option>
+          <option value="something_else">Something Else</option>
+        </select>
+        <input id="notesInput" type="text" placeholder="Notes (optional)" style="min-width:160px;">
+        <button type="submit">Add to Queue</button>
+      </form>
     </div>
 
-    <div class="field">
-      <label class="lbl" for="seconds">Seconds</label>
-      <input id="seconds" type="number" value="5" min="1">
+    <div class="panel">
+      <div style="margin-bottom:8px; font-weight:bold;">Reason-wise Count</div>
+      <div class="badges" id="reasonBreakdown">No entries yet</div>
     </div>
 
-    <div class="btns">
-      <button id="startBtn" type="button">Start</button>
-      <button id="stopBtn" class="stop" type="button" disabled>Stop</button>
+    <div class="panel">
+      <div style="margin-bottom:8px; font-weight:bold;">Recent Queue Entries</div>
+      <table>
+        <thead>
+          <tr><th>#</th><th>Target URL</th><th>Reason</th><th>Status</th><th>Created</th></tr>
+        </thead>
+        <tbody id="queueRows"><tr><td colspan="5">Empty</td></tr></tbody>
+      </table>
     </div>
 
-    <div class="logs" id="logs">Ready.</div>
+    <div class="panel">
+      <div style="margin-bottom:8px; font-weight:bold;">Live Logs</div>
+      <div class="logs" id="logsBox">Ready.</div>
+    </div>
   </div>
 
   <script>
-    const cookieEl = document.getElementById('cookie');
-    const linkEl = document.getElementById('link');
-    const reasonsEl = document.getElementById('reasons');
-    const secondsEl = document.getElementById('seconds');
-    const startBtn = document.getElementById('startBtn');
-    const stopBtn = document.getElementById('stopBtn');
-    const statusEl = document.getElementById('status');
-    const logsEl = document.getElementById('logs');
+    const statusVal = document.getElementById('statusVal');
+    const queuedCountVal = document.getElementById('queuedCountVal');
+    const cyclesVal = document.getElementById('cyclesVal');
+    const timerVal = document.getElementById('timerVal');
+    const reasonBreakdown = document.getElementById('reasonBreakdown');
+    const queueRows = document.getElementById('queueRows');
+    const logsBox = document.getElementById('logsBox');
+    const intervalInput = document.getElementById('intervalInput');
 
-    function selectedReasons() {
-      return Array.from(reasonsEl.querySelectorAll('input:checked')).map(i => i.value);
-    }
-
-    async function refresh() {
+    async function poll() {
       try {
         const res = await fetch('/state');
         if (!res.ok) return;
         const d = await res.json();
-        statusEl.textContent =
-          `${d.running ? 'RUNNING' : 'STOPPED'} | ${d.running ? d.countdown : '--'}s | Cycles: ${d.cycles || 0} | Queued: ${d.report_queue_count || 0}`;
-        startBtn.disabled = Boolean(d.running);
-        stopBtn.disabled = !d.running;
-        logsEl.innerHTML = (d.logs || []).map(l => `<div>[${l.time}] ${l.msg}</div>`).join('') || 'Ready.';
+        const summary = d.queue_summary || { total: d.report_queue_count || 0, by_reason: {} };
+
+        statusVal.textContent = d.running ? 'RUNNING' : 'STOPPED';
+        queuedCountVal.textContent = summary.total ?? 0;
+        cyclesVal.textContent = d.cycles ?? 0;
+        timerVal.textContent = `${d.countdown ?? 0}s / ${d.elapsed || '00:00:00'}`;
+
+        const entries = Object.entries(summary.by_reason || {});
+        reasonBreakdown.innerHTML = entries.length
+          ? entries.map(([k, v]) => `<span class="badge">${k}: <b>${v}</b></span>`).join('')
+          : 'No entries yet';
+
+        const items = d.queue_items || [];
+        queueRows.innerHTML = items.length
+          ? items.map(r => `<tr><td>${r.id}</td><td>${r.target_url}</td><td>${r.reason_label || r.reason}</td><td>${r.status}</td><td>${r.created_at}</td></tr>`).join('')
+          : '<tr><td colspan="5">Empty</td></tr>';
+
+        const logs = d.logs || [];
+        logsBox.innerHTML = logs.length
+          ? logs.map(l => `<div>[${l.time}] ${l.msg}</div>`).join('')
+          : 'Ready.';
       } catch (_) {}
     }
 
-    startBtn.onclick = async () => {
-      const reasons = selectedReasons();
-      if (!reasons.length) return alert('Kam se kam 1 reason select karein.');
-      const target = linkEl.value.trim();
-      if (!target) return alert('Instagram link dalein.');
-
-      const payload = {
-        target,
-        reasons,
-        interval: Math.max(1, parseInt(secondsEl.value, 10) || 5)
-      };
-      if (cookieEl.value.trim()) payload.raw_cookie = cookieEl.value.trim();
-
+    document.getElementById('startBtn').onclick = async () => {
+      const interval = Math.max(1, Math.min(3600, parseInt(intervalInput.value, 10) || 10));
       const res = await fetch('/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({ interval })
       });
       const out = await res.json();
-      if (!res.ok) return alert(out.error || 'Start failed');
-      cookieEl.value = '';
-      refresh();
+      if (!res.ok) alert(out.error || 'Start failed');
+      poll();
     };
 
-    stopBtn.onclick = async () => {
+    document.getElementById('stopBtn').onclick = async () => {
       await fetch('/stop', { method: 'POST' });
-      refresh();
+      poll();
     };
 
-    refresh();
-    setInterval(refresh, 1000);
+    document.getElementById('clearBtn').onclick = async () => {
+      await fetch('/report-queue', { method: 'DELETE' });
+      poll();
+    };
+
+    document.getElementById('queueForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const res = await fetch('/report-queue', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          target_url: document.getElementById('targetUrl').value.trim(),
+          reason: document.getElementById('reasonSelect').value,
+          notes: document.getElementById('notesInput').value.trim()
+        })
+      });
+      const out = await res.json();
+      if (!res.ok) return alert(out.error || 'Failed to queue');
+      document.getElementById('targetUrl').value = '';
+      document.getElementById('notesInput').value = '';
+      poll();
+    };
+
+    poll();
+    setInterval(poll, 1000);
   </script>
 </body>
 </html>
