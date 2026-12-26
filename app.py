@@ -378,4 +378,163 @@ def manage_report_queue():
 
     payload = request.get_json(silent=True) or {}
     reason_key = (payload.get("reason") or "").strip().lower()
-    target_url = (payload.get("target_url") or "").
+    target_url = (payload.get("target_url") or "").strip()
+    notes = (payload.get("notes") or "").strip()
+
+    if reason_key not in REPORT_REASONS:
+        return jsonify({"error": "Invalid reason key", "allowed": list(REPORT_REASONS.keys())}), 400
+    if not target_url:
+        return jsonify({"error": "target_url is required"}), 400
+
+    with state_lock:
+        cookie_ready = bool((state["cookie_data"].get("jar") or {}).get("sessionid"))
+        cookie_uid = state["cookie_data"].get("user_id", "")
+        entry = {
+            "id": len(report_queue) + 1,
+            "target_url": target_url,
+            "reason": reason_key,
+            "reason_label": REPORT_REASONS[reason_key]["label"],
+            "cookie_ready": cookie_ready,
+            "actor_user_id": cookie_uid,
+            "notes": notes,
+            "status": "queued_for_manual_review",
+            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        report_queue.append(entry)
+
+    save_queue_to_disk()
+    add_log(f"Queued report ({reason_key}) for {target_url}")
+    return jsonify({"status": "queued", "entry": entry}), 201
+
+
+@app.route("/report-queue/export.csv", methods=["GET"])
+def export_report_queue_csv():
+    with state_lock:
+        rows = list(report_queue)
+
+    buf = io.StringIO()
+    writer = csv.DictWriter(
+        buf,
+        fieldnames=[
+            "id",
+            "target_url",
+            "reason",
+            "reason_label",
+            "cookie_ready",
+            "actor_user_id",
+            "notes",
+            "status",
+            "created_at",
+        ],
+    )
+    writer.writeheader()
+    writer.writerows(rows)
+
+    return Response(
+        buf.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=report_queue.csv"},
+    )
+
+
+# ---------- Polling & State Routes ----------
+@app.route("/state", methods=["GET"])
+def get_state():
+    with state_lock:
+        elapsed_seconds = state["elapsed"]
+        hours = elapsed_seconds // 3600
+        minutes = (elapsed_seconds % 3600) // 60
+        seconds = elapsed_seconds % 60
+        elapsed_str = f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+
+        token = session.get("access_token") or state["oauth_token"]
+        jar = state["cookie_data"].get("jar") or {}
+        cookie_ready = bool(jar.get("sessionid"))
+
+        payload = {
+            "running": state["running"],
+            "interval": state["interval"],
+            "countdown": state["countdown"],
+            "elapsed": elapsed_str,
+            "cycles": state["cycles"],
+            "mode": state["mode"],
+            "cookie": {
+                "label": state["cookie_data"]["label"],
+                "user_id": state["cookie_data"].get("user_id", ""),
+                "ready": cookie_ready,
+                "updated_at": state["cookie_data"].get("updated_at"),
+            },
+            "report_queue_count": len(report_queue),
+            "media": state["media"],
+            "logs": state["logs"][:50],
+            "user": {"id": state["oauth_user_id"]} if state["oauth_user_id"] else {},
+            "authenticated": bool(token) if state["mode"] == "oauth" else cookie_ready,
+        }
+
+    if state["mode"] == "oauth" and token:
+        try:
+            resp = requests.get(f"{GRAPH_URL}/me", params={"access_token": token}, timeout=5)
+            if resp.status_code == 200:
+                payload["user"] = resp.json()
+        except Exception:
+            pass
+
+    return jsonify(payload)
+
+
+@app.route("/start", methods=["POST"])
+def start():
+    data = request.get_json(silent=True) or {}
+    mode = data.get("mode")
+
+    with state_lock:
+        if mode in ("oauth", "cookie"):
+            state["mode"] = mode
+
+        active_mode = state["mode"]
+        oauth_token = session.get("access_token") or state["oauth_token"]
+        if oauth_token:
+            state["oauth_token"] = oauth_token
+        cookie_ready = bool((state["cookie_data"].get("jar") or {}).get("sessionid"))
+
+    if active_mode == "oauth" and not oauth_token:
+        return jsonify({"error": "Not authenticated via OAuth"}), 401
+    if active_mode == "cookie" and not cookie_ready:
+        return jsonify({"error": "Instagram cookie is missing"}), 400
+
+    try:
+        interval = max(1, int(data.get("interval", 10)))
+    except Exception:
+        interval = 10
+
+    with state_lock:
+        if not state["running"]:
+            state["running"] = True
+            state["interval"] = interval
+            state["countdown"] = interval
+            state["elapsed"] = 0
+            state["cycles"] = 0
+            add_log(f"Started polling ({active_mode})")
+
+    try:
+        initial_media, _ = fetch_current_media_snapshot()
+        if initial_media is not None:
+            with state_lock:
+                state["media"] = initial_media
+    except Exception as e:
+        add_log(f"Initial fetch error: {e}")
+
+    return jsonify({"status": "started", "mode": active_mode})
+
+
+@app.route("/stop", methods=["POST"])
+def stop():
+    with state_lock:
+        if state["running"]:
+            state["running"] = False
+            add_log("Stopped polling")
+    return jsonify({"status": "stopped"})
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000)
